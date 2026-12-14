@@ -89,6 +89,8 @@ def get_point_ranking(
     ).filter(Student.class_id.in_(accessible_class_ids))
 
     if class_id:
+        if class_id not in accessible_class_ids:
+            raise HTTPException(status_code=403, detail="无权查看该班级的积分排行")
         query = query.filter(Student.class_id == class_id)
 
     results = query.order_by(desc(StudentPoint.total_points)).limit(limit).all()
@@ -444,6 +446,10 @@ def complete_exchange(
     exchange = db.query(PointExchange).filter(PointExchange.id == exchange_id).first()
     if not exchange:
         raise HTTPException(status_code=404, detail="兑换记录不存在")
+
+    student = db.query(Student).filter(Student.id == exchange.student_id).first()
+    if not student or student.class_id not in get_accessible_class_ids(current_user, db):
+        raise HTTPException(status_code=403, detail="无权确认该兑换记录")
 
     exchange.status = "completed"
     exchange.pickup_time = datetime.now()

@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models import Student, Class, Score, Attendance, Notification, User, Homework
 from app.auth import get_current_active_user
 from app.permissions import is_staff
+from app.routers.classes import get_accessible_class_ids
 import secrets
 
 router = APIRouter(prefix="/api/parent", tags=["家长端口"])
@@ -238,8 +239,8 @@ def get_student_stats_by_parent_code(
         score_query = score_query.filter(Score.semester == semester)
 
     scores = score_query.all()
-    total_exams = len(scores)
-    valid_scores = [s.score for s in scores if s.score]
+    valid_scores = [s.score for s in scores if s.score is not None]
+    total_exams = len(valid_scores)
     avg_score = round(sum(valid_scores) / len(valid_scores), 2) if valid_scores else 0
 
     attendances = db.query(Attendance).filter(Attendance.student_id == student.id).all()
@@ -272,12 +273,8 @@ def generate_student_parent_code(
     if not student:
         raise HTTPException(status_code=404, detail="学生不存在")
 
-    if current_user.role != 'admin':
-        if current_user.role in ['class_teacher', 'teacher']:
-            if current_user.class_id and student.class_id != current_user.class_id:
-                raise HTTPException(status_code=403, detail="只能操作自己班级的学生")
-        else:
-            raise HTTPException(status_code=403, detail="无权操作")
+    if student.class_id not in get_accessible_class_ids(current_user, db):
+        raise HTTPException(status_code=403, detail="只能操作自己班级的学生")
 
     parent_code = generate_parent_code()
 
@@ -305,18 +302,15 @@ def batch_generate_student_parent_codes(
         raise HTTPException(status_code=403, detail="只有教师可以操作")
 
     results = []
+    accessible_class_ids = get_accessible_class_ids(current_user, db)
 
     for student_id in student_ids:
         student = db.query(Student).filter(Student.id == student_id).first()
         if not student:
             continue
 
-        if current_user.role != 'admin':
-            if current_user.role in ['class_teacher', 'teacher']:
-                if current_user.class_id and student.class_id != current_user.class_id:
-                    continue
-            else:
-                continue
+        if student.class_id not in accessible_class_ids:
+            continue
 
         parent_code = generate_parent_code()
         student.parent_code = parent_code
@@ -350,12 +344,8 @@ def revoke_student_parent_code(
     if not student:
         raise HTTPException(status_code=404, detail="学生不存在")
 
-    if current_user.role != 'admin':
-        if current_user.role in ['class_teacher', 'teacher']:
-            if current_user.class_id and student.class_id != current_user.class_id:
-                raise HTTPException(status_code=403, detail="只能操作自己班级的学生")
-        else:
-            raise HTTPException(status_code=403, detail="无权操作")
+    if student.class_id not in get_accessible_class_ids(current_user, db):
+        raise HTTPException(status_code=403, detail="只能操作自己班级的学生")
 
     student.parent_code = None
     student.parent_code_expires = None

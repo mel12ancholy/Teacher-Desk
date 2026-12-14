@@ -2,13 +2,14 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import User, Subject, ClassSubject, Teacher, Score, Class, ExamTypeFullScore, UserRole
+from app.models import User, Subject, ClassSubject, Teacher, Score, Class, ExamTypeFullScore
 from app.schemas import (
     SubjectCreate, SubjectUpdate, SubjectResponse,
     ClassSubjectCreate, ClassSubjectUpdate, ClassSubjectResponse,
     ExamTypeFullScoreCreate, ExamTypeFullScoreResponse
 )
 from app.auth import get_current_active_user
+from app.permissions import is_admin
 from app.routers.classes import get_accessible_class_ids
 
 router = APIRouter(prefix="/api/subjects", tags=["科目管理"])
@@ -68,7 +69,7 @@ def create_subject(
     current_user: User = Depends(get_current_active_user)
 ):
     """新增标准科目（仅管理员）"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以创建科目")
 
     name = (subject_data.name or "").strip()
@@ -103,7 +104,7 @@ def update_subject(
 ):
     """修改标准科目名称/默认满分（仅管理员）；不能改成已存在的科目名。
     成绩表和班级科目配置均通过 subject_id 外键关联，改名后所有引用处自动显示新名称。"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以修改科目")
 
     subject = db.query(Subject).filter(Subject.id == subject_id).first()
@@ -148,7 +149,7 @@ def delete_subject(
     current_user: User = Depends(get_current_active_user)
 ):
     """删除标准科目（仅管理员）；被成绩或班级科目配置引用时禁止删除"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以删除科目")
 
     subject = db.query(Subject).filter(Subject.id == subject_id).first()
@@ -314,7 +315,7 @@ def delete_class_subject(
 # ==================== 考试类型满分配置 ====================
 
 def _admin_only(current_user: User):
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以管理满分配置")
 
 

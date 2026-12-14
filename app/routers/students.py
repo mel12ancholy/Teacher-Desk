@@ -10,6 +10,7 @@ from app.models import (
 )
 from app.schemas import StudentCreate, StudentUpdate, StudentResponse, StudentListResponse
 from app.auth import get_current_active_user
+from app.permissions import is_teacher
 from app.routers.classes import get_accessible_class_ids
 
 router = APIRouter(prefix="/api/students", tags=["学生管理"])
@@ -83,7 +84,7 @@ def create_student(
         parent_phone=student_data.parent_phone,
         address=student_data.address,
         class_id=student_data.class_id,
-        teacher_id=current_user.id if current_user.role == "teacher" else None
+        teacher_id=current_user.id if is_teacher(current_user) else None
     )
     db.add(student)
     db.commit()
@@ -406,7 +407,7 @@ async def create_students_batch(
             parent_phone=student_data.get("parent_phone", ""),
             address=student_data.get("address", ""),
             class_id=class_id,
-            teacher_id=current_user.id if current_user.role == "teacher" else None
+            teacher_id=current_user.id if is_teacher(current_user) else None
         )
         db.add(student)
         results.append(student_data.get("name", ""))

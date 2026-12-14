@@ -2,9 +2,10 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import User, Teacher, UserRole
+from app.models import User, Teacher
 from app.schemas import TeacherCreate, TeacherUpdate, TeacherResponse
 from app.auth import get_current_active_user
+from app.permissions import is_admin
 
 router = APIRouter(prefix="/api/teachers", tags=["任课教师管理"])
 
@@ -47,7 +48,7 @@ def create_teacher(
     current_user: User = Depends(get_current_active_user)
 ):
     """新增任课教师（仅管理员）"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以新增教师")
 
     if data.employment_status not in EMPLOYMENT_STATUSES:
@@ -77,7 +78,7 @@ def update_teacher(
     current_user: User = Depends(get_current_active_user)
 ):
     """编辑任课教师（仅管理员）"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以修改教师")
 
     teacher = db.query(Teacher).filter(Teacher.id == teacher_id).first()
@@ -112,7 +113,7 @@ def delete_teacher(
     current_user: User = Depends(get_current_active_user)
 ):
     """删除任课教师（仅管理员）；已被班级科目配置引用时禁止物理删除，建议改为离职"""
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以删除教师")
 
     teacher = db.query(Teacher).filter(Teacher.id == teacher_id).first()

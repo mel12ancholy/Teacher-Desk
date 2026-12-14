@@ -214,8 +214,36 @@ def delete_user(
         raise HTTPException(status_code=400, detail="不能删除自己的账号")
 
     user_info = f"{user.real_name}({user.username})"
-    db.delete(user)
-    db.commit()
+    try:
+        # 用户被多处外键引用，直接 delete 会触发外键约束报 500：
+        #   可空引用 → 置空保留业务数据；非空引用（创建人）→ 转移给执行删除的管理员
+        from app.models import (
+            Student, OperationLog, PointRecord, PointExchange, DetailConductScore,
+            NotificationRead, Homework, Notification, SeatingChart,
+        )
+        db.query(Student).filter(Student.teacher_id == user_id).update(
+            {Student.teacher_id: None}, synchronize_session=False)
+        db.query(OperationLog).filter(OperationLog.user_id == user_id).update(
+            {OperationLog.user_id: None}, synchronize_session=False)
+        db.query(PointRecord).filter(PointRecord.operator_id == user_id).update(
+            {PointRecord.operator_id: None}, synchronize_session=False)
+        db.query(PointExchange).filter(PointExchange.operator_id == user_id).update(
+            {PointExchange.operator_id: None}, synchronize_session=False)
+        db.query(DetailConductScore).filter(DetailConductScore.operator_id == user_id).update(
+            {DetailConductScore.operator_id: None}, synchronize_session=False)
+        db.query(Homework).filter(Homework.created_by == user_id).update(
+            {Homework.created_by: current_user.id}, synchronize_session=False)
+        db.query(Notification).filter(Notification.created_by == user_id).update(
+            {Notification.created_by: current_user.id}, synchronize_session=False)
+        db.query(SeatingChart).filter(SeatingChart.user_id == user_id).update(
+            {SeatingChart.user_id: current_user.id}, synchronize_session=False)
+        db.query(NotificationRead).filter(NotificationRead.user_id == user_id).delete(
+            synchronize_session=False)
+        db.delete(user)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"删除用户失败: {str(e)}")
 
     LogService.log_delete(
         db=db,

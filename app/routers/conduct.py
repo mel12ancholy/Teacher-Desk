@@ -47,7 +47,7 @@ def _recompute_summary(db: Session, student_id: int, term_id: int):
     """根据明细表 SUM(score) 重算汇总，保证一致性（需在事务中调用）"""
     # SessionLocal 配置 autoflush=False，必须先 flush 让增删改对 SUM 查询可见
     db.flush()
-    total = db.query(func.coalesce(func.sum(DetailConductScore.score), 0)).filter(
+    detail_count = db.query(func.count(DetailConductScore.id)).filter(
         DetailConductScore.student_id == student_id,
         DetailConductScore.term_id == term_id
     ).scalar()
@@ -56,6 +56,17 @@ def _recompute_summary(db: Session, student_id: int, term_id: int):
         SummaryConductScore.student_id == student_id,
         SummaryConductScore.term_id == term_id
     ).first()
+
+    # 明细已全部删除：汇总行没有信息量，留着会变成孤儿数据（并阻塞学期删除），直接清掉
+    if not detail_count:
+        if summary:
+            db.delete(summary)
+        return
+
+    total = db.query(func.coalesce(func.sum(DetailConductScore.score), 0)).filter(
+        DetailConductScore.student_id == student_id,
+        DetailConductScore.term_id == term_id
+    ).scalar()
 
     if summary:
         summary.total_score = total or 0

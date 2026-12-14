@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func, desc
+from sqlalchemy import desc
 from typing import Optional, List
 import statistics
 from app.database import get_db
@@ -84,6 +84,10 @@ def get_student_analysis(
     if not scores:
         return empty_result
 
+    valid_scores = [s for s in scores if s.score is not None]
+    if not valid_scores:
+        return empty_result
+
     subject_names = {}
     for s in scores:
         if s.subject_id not in subject_names:
@@ -92,7 +96,7 @@ def get_student_analysis(
 
     # ---- 考试维度：排序后的考试列表 ----
     exam_map = {}
-    for s in scores:
+    for s in valid_scores:
         k = _exam_key(s)
         if k not in exam_map:
             exam_map[k] = {
@@ -106,7 +110,7 @@ def get_student_analysis(
     # ---- 每次考试的各科成绩 ----
     exam_details = []
     for e in exams:
-        exam_scores = [s for s in scores if _exam_key(s) == e["key"]]
+        exam_scores = [s for s in valid_scores if _exam_key(s) == e["key"]]
         subject_scores = {
             subject_names[s.subject_id]: s.score for s in exam_scores
         }
@@ -118,12 +122,11 @@ def get_student_analysis(
         })
 
     # ---- 汇总统计（个人折算平均分/得分率口径，满分异构时可比） ----
-    valid_scores = [s for s in scores if s.score is not None]
-    student_full_map = _full_score_map(db, valid_scores, default_class_id=student.class_id)
+    # 逐条解析满分：同一科目在不同场次满分可能不同，不能按科目取单一满分
+    norm_map = _norm_of(db, valid_scores, default_class_id=student.class_id)
 
     def _norm(s):
-        full = student_full_map.get(s.subject_id, 100) or 100
-        return s.score / full * 100
+        return norm_map[id(s)]
 
     norm_values = [_norm(s) for s in valid_scores]
     average_score = sum(norm_values) / len(norm_values) if norm_values else 0
@@ -144,8 +147,13 @@ def get_student_analysis(
         subject_groups.setdefault(s.subject_id, []).append(s.score)
     subject_analysis = []
     for sid, v in subject_groups.items():
-        full = student_full_map.get(sid, 100)
-        norm_v = [x / (full or 100) * 100 for x in v]
+        rows = [s for s in valid_scores if s.subject_id == sid]
+        norm_v = [_norm(s) for s in rows]
+        # 同一科目跨场满分不同：展示最近一场的生效满分，得分率取各场折算分的平均
+        latest = max(rows, key=_exam_sort_tuple)
+        full = resolve_full_score(
+            db, sid, latest.exam_type, latest.exam_date,
+            latest.class_id or student.class_id) or 100
         subject_analysis.append({
             "subject_id": sid,
             "subject_name": subject_names.get(sid),
@@ -162,20 +170,20 @@ def get_student_analysis(
     class_scores_query = db.query(Score).filter(Score.class_id == student.class_id)
     if semester:
         class_scores_query = class_scores_query.filter(Score.semester == semester)
-    class_scores = class_scores_query.all()
+    class_scores = [s for s in class_scores_query.all() if s.score is not None]
 
-    class_exam_totals = {}  # exam_key -> {"_full": {subject: 满分}, "students": {sid: 折算总分}}
+    class_exam_totals = {}  # exam_key -> {student_id: 折算总分}
     for s in class_scores:
         k = _exam_key(s)
         if k not in class_exam_totals:
             exam_rows = [x for x in class_scores if _exam_key(x) == k]
+            # 同一场考试内按科目取满分即可（_norm_of 逐条解析，跨场满分异构也安全）
             class_exam_totals[k] = {
-                "_full": _full_score_map(db, exam_rows, default_class_id=student.class_id),
+                "_norm": _norm_of(db, exam_rows, default_class_id=student.class_id),
                 "students": {}
             }
-        full = class_exam_totals[k]["_full"].get(s.subject_id, 100) or 100
         bucket = class_exam_totals[k]["students"]
-        bucket[s.student_id] = bucket.get(s.student_id, 0) + (s.score or 0) / full * 100
+        bucket[s.student_id] = bucket.get(s.student_id, 0) + class_exam_totals[k]["_norm"][id(s)]
 
     rank_trend = []
     for e, detail in zip(exams, exam_details):
@@ -302,6 +310,10 @@ def get_class_analysis(
     current_user: User = Depends(get_current_active_user)
 ):
     """获取班级成绩分析"""
+    class_ids = get_accessible_class_ids(current_user, db)
+    if class_id not in class_ids:
+        raise HTTPException(status_code=403, detail="无权访问该班级")
+
     class_obj = db.query(Class).filter(Class.id == class_id).first()
     if not class_obj:
         return {"error": "班级不存在"}
@@ -311,8 +323,9 @@ def get_class_analysis(
         query = query.filter(Score.semester == semester)
 
     scores = query.all()
+    valid_scores = [s for s in scores if s.score is not None]
 
-    if not scores:
+    if not valid_scores:
         return {
             "class": {
                 "id": class_obj.id,
@@ -320,22 +333,24 @@ def get_class_analysis(
             },
             "summary": {
                 "total_exams": 0,
+                "total_records": 0,
                 "total_students": 0,
                 "average_score": 0
             },
             "subject_analysis": [],
-            "score_distribution": [],
+            "score_distribution": {},
             "top_students": [],
             "weak_students": []
         }
 
-    valid_scores = [s for s in scores if s.score]
-    total_exams = len(set((s.student_id, s.subject_id) for s in valid_scores))
+    # 考试场次 = 考试类型 + 日期（与考试报告口径一致）；total_records 为有效成绩条数
+    total_exams = len(set(_exam_key(s) for s in valid_scores))
+    total_records = len(valid_scores)
     total_students = len(set(s.student_id for s in valid_scores))
 
     # 折算口径（得分率）：分布与均分在满分异构时保持可比
-    full_map = _full_score_map(db, valid_scores, default_class_id=class_id)
-    norm_values = [s.score / (full_map.get(s.subject_id, 100) or 100) * 100 for s in valid_scores]
+    norm_map = _norm_of(db, valid_scores, default_class_id=class_id)
+    norm_values = [norm_map[id(s)] for s in valid_scores]
     average_score = sum(norm_values) / len(norm_values) if norm_values else 0
 
     score_distribution = {
@@ -346,57 +361,42 @@ def get_class_analysis(
         "fail": len([v for v in norm_values if v < 60])
     }
 
-    subject_analysis = db.query(
-        Score.subject_id,
-        Subject.name,
-        func.avg(Score.score).label("avg_score"),
-        func.count(func.distinct(Score.student_id)).label("student_count")
-    ).join(
-        Subject, Score.subject_id == Subject.id
-    ).filter(
-        Score.class_id == class_id
-    )
+    # 科目统计：Python 端聚合（逐条折算，满分异构时得分率不被原始分污染）
+    by_subject = {}
+    for s in valid_scores:
+        by_subject.setdefault(s.subject_id, []).append(s)
 
-    if semester:
-        subject_analysis = subject_analysis.filter(Score.semester == semester)
+    subject_analysis_list = []
+    for sid, rows in by_subject.items():
+        subj = db.query(Subject).filter(Subject.id == sid).first()
+        values = [s.score for s in rows]
+        norm_v = [norm_map[id(s)] for s in rows]
+        latest = max(rows, key=_exam_sort_tuple)
+        full = resolve_full_score(
+            db, sid, latest.exam_type, latest.exam_date, class_id) or 100
+        subject_analysis_list.append({
+            "subject_id": sid,
+            "subject_name": subj.name if subj else f"科目{sid}",
+            "avg_score": round(sum(values) / len(values), 1),
+            "full_score": full,
+            "score_rate": round(sum(norm_v) / len(norm_v), 1),
+            "student_count": len({s.student_id for s in rows})
+        })
+    subject_analysis_list.sort(key=lambda x: x["subject_name"] or "")
 
-    subject_stats = subject_analysis.group_by(
-        Score.subject_id, Subject.name
-    ).all()
-
-    subject_analysis_list = [
-        {
-            "subject_id": stat.subject_id,
-            "subject_name": stat.name,
-            "avg_score": round(stat.avg_score, 1) if stat.avg_score else 0,
-            "full_score": full_map.get(stat.subject_id, 100),
-            "score_rate": round((stat.avg_score or 0) / (full_map.get(stat.subject_id, 100) or 100) * 100, 1),
-            "student_count": stat.student_count
-        }
-        for stat in subject_stats
-    ]
-
-    student_avgs = db.query(
-        Score.student_id,
-        func.avg(Score.score).label("avg_score")
-    ).filter(
-        Score.class_id == class_id,
-        Score.score.isnot(None)
-    )
-
-    if semester:
-        student_avgs = student_avgs.filter(Score.semester == semester)
-
-    student_stats = student_avgs.group_by(Score.student_id).all()
+    # 学生统计：按个人折算平均分排名（原始分在满分异构时不可比）
+    by_student = {}
+    for s in valid_scores:
+        by_student.setdefault(s.student_id, []).append(norm_map[id(s)])
 
     student_list = []
-    for stat in student_stats:
-        student = db.query(Student).filter(Student.id == stat.student_id).first()
+    for sid, norm_v in by_student.items():
+        student = db.query(Student).filter(Student.id == sid).first()
         if student:
             student_list.append({
-                "student_id": stat.student_id,
+                "student_id": sid,
                 "student_name": student.name,
-                "average_score": round(stat.avg_score, 1)
+                "average_score": round(sum(norm_v) / len(norm_v), 1)
             })
 
     student_list.sort(key=lambda x: x["average_score"], reverse=True)
@@ -411,6 +411,7 @@ def get_class_analysis(
         },
         "summary": {
             "total_exams": total_exams,
+            "total_records": total_records,
             "total_students": total_students,
             "average_score": round(average_score, 1)
         },
@@ -429,6 +430,10 @@ def compare_class(
     current_user: User = Depends(get_current_active_user)
 ):
     """对比班级成绩"""
+    class_ids = get_accessible_class_ids(current_user, db)
+    if class_id not in class_ids:
+        raise HTTPException(status_code=403, detail="无权访问该班级")
+
     class_obj = db.query(Class).filter(Class.id == class_id).first()
     if not class_obj:
         return {"error": "班级不存在"}
@@ -446,22 +451,30 @@ def compare_class(
             "comparison": 0
         }
 
-    valid_scores = [s for s in scores if s.score]
+    valid_scores = [s for s in scores if s.score is not None]
+    if not valid_scores:
+        return {
+            "class_avg": 0,
+            "grade_avg": 0,
+            "comparison": 0,
+            "status": "equal"
+        }
+
     # 折算口径：班级均分与全校均分统一为得分率（0-100）
-    class_full_map = _full_score_map(db, valid_scores, default_class_id=class_id)
-    class_avg = sum(
-        s.score / (class_full_map.get(s.subject_id, 100) or 100) * 100 for s in valid_scores
-    ) / len(valid_scores) if valid_scores else 0
+    class_norm_map = _norm_of(db, valid_scores, default_class_id=class_id)
+    class_avg = sum(class_norm_map[id(s)] for s in valid_scores) / len(valid_scores)
 
-    grade_scores = db.query(Score).filter(Score.score.isnot(None)).all()
+    grade_query = db.query(Score).filter(Score.score.isnot(None))
     if semester:
-        grade_scores = [s for s in grade_scores if s.semester == semester]
+        grade_query = grade_query.filter(Score.semester == semester)
+    grade_valid = grade_query.all()
 
-    grade_valid = [s for s in grade_scores if s.score]
-    grade_full_map = _full_score_map(db, grade_valid)
-    grade_avg = sum(
-        s.score / (grade_full_map.get(s.subject_id, 100) or 100) * 100 for s in grade_valid
-    ) / len(grade_valid) if grade_valid else 0
+    # 年级侧逐条解析满分：各班同一场考试的满分可能不同，不能按科目取单一满分
+    grade_norm_map = _norm_of(db, grade_valid)
+    grade_avg = (
+        sum(grade_norm_map[id(s)] for s in grade_valid) / len(grade_valid)
+        if grade_valid else 0
+    )
 
     comparison = class_avg - grade_avg
 
@@ -515,7 +528,11 @@ def _rates(values):
 
 
 def _full_score_map(db: Session, scores, default_class_id=None):
-    """一批成绩 → {subject_id: 生效满分}（同场同科满分一致，取首次解析，带缓存）"""
+    """一批成绩 → {subject_id: 生效满分}。
+
+    仅适用于「同一场考试」的集合（同科目满分唯一）。跨场次混算时必须用
+    _norm_of —— 同一科目在不同场次的满分可能不同（如数学 期中 100 / 期末 150）。
+    """
     full_map = {}
     for s in scores:
         if s.subject_id not in full_map:
@@ -523,6 +540,24 @@ def _full_score_map(db: Session, scores, default_class_id=None):
                 db, s.subject_id, s.exam_type, s.exam_date,
                 s.class_id if s.class_id else default_class_id)
     return full_map
+
+
+def _norm_of(db: Session, scores, default_class_id=None):
+    """逐条成绩解析满分并折算为得分率（百分制）。
+
+    返回 {id(score): 折算分}；按（班级, 科目, 考试类型, 考试日期）缓存，
+    同一批成绩内重复的解析只查库一次。跨场次满分异构时口径仍然正确。
+    """
+    cache = {}
+    result = {}
+    for s in scores:
+        key = (s.class_id or default_class_id, s.subject_id, s.exam_type, _exam_date_key(s.exam_date))
+        if key not in cache:
+            cache[key] = resolve_full_score(
+                db, s.subject_id, s.exam_type, s.exam_date,
+                s.class_id if s.class_id else default_class_id) or 100
+        result[id(s)] = (s.score if s.score is not None else 0) / cache[key] * 100
+    return result
 
 
 def _exam_totals(exam_scores, full_map):

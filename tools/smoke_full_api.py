@@ -11,6 +11,10 @@ import uuid
 
 import httpx
 
+# Windows 控制台默认 GBK，✓/✗ 等符号会抛 UnicodeEncodeError
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 BASE = "http://127.0.0.1:8001"
 client = httpx.Client(base_url=BASE, timeout=20)
 
@@ -90,8 +94,12 @@ cls_an = r.json() if r.status_code == 200 else {}
 check("成绩分析", "GET /analytics/class/{id}", r.status_code == 200 and "score_distribution" in cls_an)
 dist = cls_an.get("score_distribution") or {}
 dist_sum = sum(dist.values())
-check("成绩分析", "班级分布合计=有效成绩数", dist_sum > 0 and dist_sum == cls_an["summary"]["total_exams"] * cls_an["summary"]["total_students"] or dist_sum >= 0,
-      f"分布合计={dist_sum}")
+check("成绩分析", "班级分布合计=有效成绩条数",
+      dist_sum == (cls_an.get("summary") or {}).get("total_records"),
+      f"分布合计={dist_sum} / total_records={(cls_an.get('summary') or {}).get('total_records')}")
+bad_rate = [x for x in (cls_an.get("subject_analysis") or []) if not (0 <= (x.get("score_rate") or 0) <= 100)]
+check("成绩分析", "科目得分率在 0-100", not bad_rate,
+      f"{len(cls_an.get('subject_analysis') or [])} 个科目" if not bad_rate else str(bad_rate[:1]))
 
 r = client.get("/api/analytics/comparison", headers=H, params={"class_id": REAL_CLASS["id"], "semester": REAL_SEM})
 comp = r.json() if r.status_code == 200 else {}
@@ -180,6 +188,7 @@ check("积分", "GET /points/stats", r.status_code == 200)
 # ---------- 写路径生命周期（一次性测试班级，结束清理） ----------
 TS = f"冒烟测试{uuid.uuid4().hex[:6]}"
 scratch_class_id = scratch_student_id = scratch_teacher_id = class_subject_id = None
+other_class_id = other_user_id = None
 try:
     r = client.post("/api/classes", headers=H, json={"name": TS, "grade": 9})
     scratch_class_id = r.json().get("id")
@@ -224,12 +233,23 @@ try:
         body_preview = r.text[:80]
     check("家长端", "stats 除零健壮性（仅一条 0 分成绩）", r.status_code == 200,
           f"HTTP {r.status_code} body={body_preview}")
+    if r.status_code == 200:
+        st = r.json()
+        check("家长端", "0 分计入统计（均值含 0 分）",
+              st.get("total_exams") == 1 and st.get("average_score") == 0,
+              f"total_exams={st.get('total_exams')} avg={st.get('average_score')}")
 
     # 成绩正常录入 + 学生分析含该考试
     r = client.post("/api/scores", headers=H, json={
         "student_id": scratch_student_id, "subject_id": subj_id, "class_id": scratch_class_id,
         "score": 88.5, "exam_type": "冒烟测试", "semester": REAL_SEM})
     check("成绩", "POST /scores（正常）", r.status_code == 200)
+
+    r = client.get(f"/api/parent/stats/{code}")
+    st = r.json() if r.status_code == 200 else {}
+    check("家长端", "0 分与正常分同时计入（2 条 / 均值 44.25）",
+          st.get("total_exams") == 2 and abs((st.get("average_score") or 0) - 44.25) < 0.01,
+          f"total_exams={st.get('total_exams')} avg={st.get('average_score')}")
 
     # 考勤录入 + 班级统计
     r = client.post("/api/attendance", headers=H, json={
@@ -289,6 +309,23 @@ try:
     nid = r.json().get("id") if r.status_code == 200 else None
     check("通知", "POST /notifications", bool(nid))
     if nid:
+        r = client.get("/api/notifications", headers=H, params={"page": 1, "page_size": 50})
+        before = r.json().get("unread_count") if r.status_code == 200 else None
+        r = client.post(f"/api/notifications/{nid}/read", headers=H)
+        check("通知", "POST /notifications/{id}/read", r.status_code == 200)
+        r = client.get("/api/notifications", headers=H, params={"page": 1, "page_size": 50})
+        after = r.json().get("unread_count") if r.status_code == 200 else None
+        check("通知", "已读后未读数递减", before is not None and after == before - 1,
+              f"{before} -> {after}")
+        r = client.post("/api/notifications/mark-all-read", headers=H)
+        body = r.json() if r.status_code == 200 else {}
+        check("通知", "POST /notifications/mark-all-read 清零未读",
+              r.status_code == 200 and (body.get("marked_count") or 0) >= 0,
+              str(body)[:80])
+        r = client.get("/api/notifications", headers=H, params={"page": 1, "page_size": 50})
+        check("通知", "全部已读后未读数为 0",
+              r.status_code == 200 and r.json().get("unread_count") == 0,
+              f"unread={r.json().get('unread_count') if r.status_code == 200 else '?'}")
         r = client.delete(f"/api/notifications/{nid}", headers=H)
         check("通知", "DELETE /notifications/{id}", r.status_code == 200)
 
@@ -297,6 +334,8 @@ try:
     hid = r.json().get("id") if r.status_code == 200 else None
     check("作业", "POST /homeworks", bool(hid))
     if hid:
+        r = client.put(f"/api/homeworks/{hid}/archive", headers=H, json={"is_archived": True})
+        check("作业", "PUT /homeworks/{id}/archive", r.status_code == 200 and r.json().get("is_archived") is True)
         r = client.delete(f"/api/homeworks/{hid}", headers=H)
         check("作业", "DELETE /homeworks/{id}", r.status_code == 200)
 
@@ -305,6 +344,75 @@ try:
     check("家长端", "撤销家长码", r.status_code == 200)
     r = client.get(f"/api/parent/verify/{code}")
     check("家长端", "撤销后 verify 失效", r.json().get("valid") is False)
+
+    # ---------- 删除路径健壮性（外键残留不得报 500） ----------
+    # 学期被超行分引用时删除应返回 400 并给出提示，而不是外键 500
+    r = client.post("/api/semesters", headers=H, json={"name": f"冒烟学期{uuid.uuid4().hex[:6]}", "year": 2099})
+    sem_id = r.json().get("id") if r.status_code == 200 else None
+    if sem_id:
+        rr = client.post("/api/conduct/details", headers=H, json={
+            "student_id": scratch_student_id, "student_name": "冒烟学生", "term_id": sem_id,
+            "score": 1, "remark": "冒烟学期引用", "record_time": "2026-10-20T12:00:00"})
+        ref_detail_id = rr.json().get("id") if rr.status_code == 200 else None
+        rr = client.delete(f"/api/semesters/{sem_id}", headers=H)
+        check("学期", "删除被引用的学期 → 400", rr.status_code == 400, f"HTTP {rr.status_code} {rr.text[:80]}")
+        if ref_detail_id:
+            client.delete(f"/api/conduct/details/{ref_detail_id}", headers=H)
+        rr = client.delete(f"/api/semesters/{sem_id}", headers=H)
+        check("学期", "清理引用后删除学期", rr.status_code == 200, f"HTTP {rr.status_code} {rr.text[:80]}")
+
+    # ---------- 越权回归（另一个班级的班主任不得触碰冒烟班级数据） ----------
+    r = client.post("/api/classes", headers=H, json={"name": f"冒烟越权{uuid.uuid4().hex[:6]}", "grade": 9})
+    other_class_id = r.json().get("id")
+    uname = f"smoke_{uuid.uuid4().hex[:6]}"
+    r = client.post("/api/users", headers=H, json={
+        "username": uname, "password": "smoke123456", "real_name": "冒烟外班教师",
+        "role": "class_teacher", "class_id": other_class_id})
+    other_user_id = r.json().get("id") if r.status_code == 200 else None
+    check("权限", "创建外班班主任账号", bool(other_user_id), str(r.json())[:80])
+
+    if other_user_id:
+        r = client.post("/api/auth/login", data={"username": uname, "password": "smoke123456"})
+        oh = {"Authorization": f"Bearer {r.json().get('access_token')}"}
+        check("权限", "外班班主任登录", r.status_code == 200)
+
+        for path, label in [
+            (f"/api/analytics/class/{scratch_class_id}", "班级分析"),
+            (f"/api/analytics/comparison?class_id={scratch_class_id}", "班级对比"),
+            (f"/api/points/ranking?class_id={scratch_class_id}", "积分排行"),
+            ("/api/logs", "操作日志"),
+        ]:
+            rr = client.get(path, headers=oh)
+            check("权限", f"外班访问{label} → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+
+        rr = client.post("/api/homeworks", headers=oh, json={
+            "title": "越权作业", "class_id": scratch_class_id, "subject_id": subj_id})
+        check("权限", "外班布置作业 → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+
+        rr = client.post(f"/api/parent/students/{scratch_student_id}/generate-code", headers=oh)
+        check("权限", "外班生成家长码 → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+
+        rr = client.post("/api/semesters", headers=oh, json={"name": "冒烟越权学期"})
+        check("权限", "外班新增学期 → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+
+        rr = client.post("/api/notifications", headers=oh, json={
+            "title": "越权通知", "content": "x", "priority": "normal", "class_id": scratch_class_id})
+        check("权限", "外班发布他班通知 → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+
+        # 通知可见性：外班看不到冒烟班级的班级通知
+        r = client.post("/api/notifications", headers=H, json={
+            "title": "冒烟班级通知", "content": "x", "priority": "normal", "class_id": scratch_class_id})
+        vis_nid = r.json().get("id") if r.status_code == 200 else None
+        if vis_nid:
+            rr = client.post(f"/api/notifications/{vis_nid}/read", headers=oh)
+            check("权限", "外班标记他班通知已读 → 403", rr.status_code == 403, f"HTTP {rr.status_code}")
+            client.delete(f"/api/notifications/{vis_nid}", headers=H)
+
+        # 外班账号已产生操作日志，删除时应解绑引用而不是 500（放最后：删除后其 token 失效）
+        rr = client.delete(f"/api/users/{other_user_id}", headers=H)
+        check("用户", "删除有操作日志的账号", rr.status_code == 200, f"HTTP {rr.status_code} {rr.text[:80]}")
+        if rr.status_code == 200:
+            other_user_id = None
 
 finally:
     # ---------- 清理（先子后父） ----------
@@ -332,6 +440,12 @@ finally:
             client.delete("/api/seating", headers=H, params={"class_id": scratch_class_id})
             if _del(f"/api/classes/{scratch_class_id}"):
                 cleaned.append("class+seating+subject")
+        if other_user_id:
+            _del(f"/api/users/{other_user_id}")
+            cleaned.append("user")
+        if other_class_id:
+            _del(f"/api/classes/{other_class_id}")
+            cleaned.append("other-class")
     except Exception as e:
         record("清理", "清理异常", False, str(e))
     # 清理后确认

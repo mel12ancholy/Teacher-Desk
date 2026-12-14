@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
-from typing import List, Optional
+from typing import Optional
 from datetime import datetime
 from app.database import get_db
 from app.models import Homework, Class, Subject, User
@@ -9,24 +9,16 @@ from app.schemas import (
     HomeworkCreate, HomeworkUpdate, HomeworkResponse, HomeworkListResponse
 )
 from app.auth import get_current_active_user
-from app.permissions import is_staff
+from app.permissions import is_admin, is_staff
+from app.routers.classes import get_accessible_class_ids
 
 router = APIRouter(prefix="/api/homeworks", tags=["作业管理"])
 
 
-def get_user_class_ids(user: User) -> List[int]:
-    """获取用户可以访问的班级ID列表"""
-    if user.role == 'admin':
-        return []
-    elif user.role in ['class_teacher', 'teacher']:
-        if user.class_id:
-            return [user.class_id]
-        return []
-    elif user.role == 'student':
-        if user.class_id:
-            return [user.class_id]
-        return []
-    return []
+def _require_class_access(db: Session, user: User, class_id: int) -> None:
+    """作业班级范围校验：管理员全量，其余仅本人班级；越权统一 403"""
+    if class_id not in get_accessible_class_ids(user, db):
+        raise HTTPException(status_code=403, detail="无权访问该班级的作业")
 
 
 def _due_status(h: Homework) -> str:
@@ -82,17 +74,15 @@ def get_homeworks(
 ):
     query = db.query(Homework)
 
-    allowed_class_ids = get_user_class_ids(current_user)
-
-    if current_user.role != 'admin':
+    if not is_admin(current_user):
+        allowed_class_ids = get_accessible_class_ids(current_user, db)
         if allowed_class_ids:
             query = query.filter(Homework.class_id.in_(allowed_class_ids))
         else:
             return HomeworkListResponse(total=0, data=[])
 
     if class_id:
-        if current_user.role != 'admin' and class_id not in allowed_class_ids:
-            return HomeworkListResponse(total=0, data=[])
+        _require_class_access(db, current_user, class_id)
         query = query.filter(Homework.class_id == class_id)
 
     if subject_id:
@@ -127,6 +117,8 @@ def archive_homework(
     if not homework:
         raise HTTPException(status_code=404, detail="作业不存在")
 
+    _require_class_access(db, current_user, homework.class_id)
+
     homework.is_archived = bool(data.get("is_archived", True))
     homework.archived_at = datetime.now() if homework.is_archived else None
     db.commit()
@@ -144,9 +136,7 @@ def get_homework(
     if not h:
         raise HTTPException(status_code=404, detail="作业不存在")
 
-    allowed_class_ids = get_user_class_ids(current_user)
-    if current_user.role != 'admin' and h.class_id not in allowed_class_ids:
-        raise HTTPException(status_code=403, detail="无权访问该作业")
+    _require_class_access(db, current_user, h.class_id)
 
     return _to_response(h, db)
 
@@ -163,6 +153,8 @@ def create_homework(
     class_obj = db.query(Class).filter(Class.id == data.class_id).first()
     if not class_obj:
         raise HTTPException(status_code=404, detail="班级不存在")
+
+    _require_class_access(db, current_user, data.class_id)
 
     homework = Homework(
         title=data.title,
@@ -193,6 +185,8 @@ def update_homework(
     if not homework:
         raise HTTPException(status_code=404, detail="作业不存在")
 
+    _require_class_access(db, current_user, homework.class_id)
+
     if data.title is not None:
         homework.title = data.title
     if data.content is not None:
@@ -220,6 +214,8 @@ def delete_homework(
     homework = db.query(Homework).filter(Homework.id == homework_id).first()
     if not homework:
         raise HTTPException(status_code=404, detail="作业不存在")
+
+    _require_class_access(db, current_user, homework.class_id)
 
     db.delete(homework)
     db.commit()

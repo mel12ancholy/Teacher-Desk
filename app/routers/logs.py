@@ -1,13 +1,47 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import List, Optional
 from datetime import datetime
 from app.database import get_db
-from app.models import OperationLog
+from app.models import OperationLog, User
 from app.schemas import OperationLogResponse, OperationLogListResponse
+from app.auth import get_current_active_user
+from app.permissions import is_admin
 
 router = APIRouter(prefix="/api/logs", tags=["操作日志"])
+
+
+def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
+    """操作日志含 IP / UA 等敏感信息，仅管理员可读"""
+    if not is_admin(current_user):
+        raise HTTPException(status_code=403, detail="只有管理员可以查看操作日志")
+    return current_user
+
+
+def _parse_range(start_date: Optional[str], end_date: Optional[str]):
+    """日期字符串 → (起, 止) datetime；格式错误按未传处理"""
+    start_dt = end_dt = None
+    if start_date:
+        try:
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(
+                hour=23, minute=59, second=59)
+        except ValueError:
+            pass
+    return start_dt, end_dt
+
+
+def _apply_range(query, start_dt, end_dt):
+    if start_dt is not None:
+        query = query.filter(OperationLog.created_at >= start_dt)
+    if end_dt is not None:
+        query = query.filter(OperationLog.created_at <= end_dt)
+    return query
 
 @router.get("", response_model=OperationLogListResponse)
 def get_logs(
@@ -18,7 +52,8 @@ def get_logs(
     end_date: Optional[str] = Query(None, description="结束日期（YYYY-MM-DD）"),
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(20, ge=1, le=100, description="每页数量"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
 ):
     query = db.query(OperationLog)
 
@@ -31,20 +66,8 @@ def get_logs(
     if target_type:
         query = query.filter(OperationLog.target_type == target_type)
 
-    if start_date:
-        try:
-            start_datetime = datetime.strptime(start_date, "%Y-%m-%d")
-            query = query.filter(OperationLog.created_at >= start_datetime)
-        except ValueError:
-            pass
-
-    if end_date:
-        try:
-            end_datetime = datetime.strptime(end_date, "%Y-%m-%d")
-            end_datetime = end_datetime.replace(hour=23, minute=59, second=59)
-            query = query.filter(OperationLog.created_at <= end_datetime)
-        except ValueError:
-            pass
+    start_dt, end_dt = _parse_range(start_date, end_date)
+    query = _apply_range(query, start_dt, end_dt)
 
     total = query.count()
     logs = query.order_by(desc(OperationLog.created_at)).offset((page - 1) * page_size).limit(page_size).all()
@@ -52,10 +75,13 @@ def get_logs(
     return OperationLogListResponse(total=total, data=logs)
 
 @router.get("/{log_id}", response_model=OperationLogResponse)
-def get_log(log_id: int, db: Session = Depends(get_db)):
+def get_log(
+    log_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
     log = db.query(OperationLog).filter(OperationLog.id == log_id).first()
     if not log:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="日志不存在")
     return log
 
@@ -63,41 +89,25 @@ def get_log(log_id: int, db: Session = Depends(get_db)):
 def get_log_stats(
     start_date: Optional[str] = Query(None, description="开始日期（YYYY-MM-DD）"),
     end_date: Optional[str] = Query(None, description="结束日期（YYYY-MM-DD）"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
 ):
+    from sqlalchemy import func
     query = db.query(OperationLog)
-
-    if start_date:
-        try:
-            start_datetime = datetime.strptime(start_date, "%Y-%m-%d")
-            query = query.filter(OperationLog.created_at >= start_datetime)
-        except ValueError:
-            pass
-
-    if end_date:
-        try:
-            end_datetime = datetime.strptime(end_date, "%Y-%m-%d")
-            end_datetime = end_datetime.replace(hour=23, minute=59, second=59)
-            query = query.filter(OperationLog.created_at <= end_datetime)
-        except ValueError:
-            pass
-
+    start_dt, end_dt = _parse_range(start_date, end_date)
+    query = _apply_range(query, start_dt, end_dt)
     total_logs = query.count()
 
-    from sqlalchemy import func
-    action_stats = db.query(
+    # 分组统计与 total 同口径（同时受起止日期约束）
+    action_stats = _apply_range(db.query(
         OperationLog.action,
         func.count(OperationLog.id)
-    ).filter(
-        OperationLog.created_at >= (datetime.now().replace(hour=0, minute=0, second=0) if not start_date else start_date)
-    ).group_by(OperationLog.action).all()
+    ), start_dt, end_dt).group_by(OperationLog.action).all()
 
-    target_stats = db.query(
+    target_stats = _apply_range(db.query(
         OperationLog.target_type,
         func.count(OperationLog.id)
-    ).filter(
-        OperationLog.created_at >= (datetime.now().replace(hour=0, minute=0, second=0) if not start_date else start_date)
-    ).group_by(OperationLog.target_type).all()
+    ), start_dt, end_dt).group_by(OperationLog.target_type).all()
 
     return {
         "total": total_logs,

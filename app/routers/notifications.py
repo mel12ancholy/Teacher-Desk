@@ -14,6 +14,36 @@ from app.permissions import is_admin, is_staff
 router = APIRouter(prefix="/api/notifications", tags=["通知管理"])
 
 
+def _visible_query(db: Session, user: User):
+    """当前用户可见的通知范围：管理员全部；其余为「全校通知 + 本班通知」"""
+    query = db.query(Notification)
+    if is_admin(user):
+        return query
+    if user.class_id:
+        return query.filter(
+            (Notification.class_id == None) |  # noqa: E711
+            (Notification.class_id == user.class_id)
+        )
+    return query.filter(Notification.class_id == None)  # noqa: E711
+
+
+def _require_visible(db: Session, user: User, notification: Notification) -> None:
+    """单条通知可见性校验（越权 403），与列表口径保持一致"""
+    if is_admin(user):
+        return
+    if notification.class_id and notification.class_id != user.class_id:
+        raise HTTPException(status_code=403, detail="无权访问该通知")
+
+
+def _read_ids(db: Session, user: User) -> set:
+    """当前用户已读的通知 ID 集合"""
+    rows = db.query(NotificationRead.notification_id).filter(
+        NotificationRead.user_id == user.id,
+        NotificationRead.is_read == True  # noqa: E712
+    ).all()
+    return {r[0] for r in rows}
+
+
 @router.get("", response_model=NotificationListResponse)
 def get_notifications(
     page: int = Query(1, ge=1),
@@ -21,16 +51,7 @@ def get_notifications(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    query = db.query(Notification)
-
-    if current_user.role != 'admin':
-        if current_user.class_id:
-            query = query.filter(
-                (Notification.class_id == None) |
-                (Notification.class_id == current_user.class_id)
-            )
-        else:
-            query = query.filter(Notification.class_id == None)
+    query = _visible_query(db, current_user)
 
     query = query.order_by(
         desc(Notification.is_pinned),
@@ -41,16 +62,12 @@ def get_notifications(
 
     notifications = query.offset((page-1)*page_size).limit(page_size).all()
 
-    unread_count = db.query(NotificationRead).filter(
-        NotificationRead.user_id == current_user.id,
-        NotificationRead.is_read == False
-    ).count()
-
-    read_notification_ids = db.query(NotificationRead.notification_id).filter(
-        NotificationRead.user_id == current_user.id,
-        NotificationRead.is_read == True
-    ).all()
-    read_ids = [r[0] for r in read_notification_ids]
+    # 未读数 = 可见通知 - 已读记录（已读记录只在阅读时写入，不能反查 is_read==False）
+    visible_ids = {
+        row[0] for row in _visible_query(db, current_user).with_entities(Notification.id).all()
+    }
+    read_ids = _read_ids(db, current_user)
+    unread_count = len(visible_ids - read_ids)
 
     result = []
     for n in notifications:
@@ -85,9 +102,7 @@ def get_notification(
     if not n:
         raise HTTPException(status_code=404, detail="通知不存在")
 
-    if current_user.role != 'admin':
-        if n.class_id and n.class_id != current_user.class_id:
-            raise HTTPException(status_code=403, detail="无权访问该通知")
+    _require_visible(db, current_user, n)
 
     creator = db.query(User).filter(User.id == n.created_by).first()
     class_obj = db.query(Class).filter(Class.id == n.class_id).first() if n.class_id else None
@@ -249,6 +264,8 @@ def mark_as_read(
     if not notification:
         raise HTTPException(status_code=404, detail="通知不存在")
 
+    _require_visible(db, current_user, notification)
+
     read_record = db.query(NotificationRead).filter(
         NotificationRead.notification_id == notification_id,
         NotificationRead.user_id == current_user.id
@@ -276,15 +293,30 @@ def mark_all_as_read(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    unread_records = db.query(NotificationRead).filter(
-        NotificationRead.user_id == current_user.id,
-        NotificationRead.is_read == False
-    ).all()
-
-    for record in unread_records:
-        record.is_read = True
-        record.read_at = datetime.now(timezone.utc)
+    """把当前用户可见的全部通知标记为已读（无已读记录的补建记录）"""
+    visible = _visible_query(db, current_user).all()
+    existing = {
+        r.notification_id: r for r in db.query(NotificationRead).filter(
+            NotificationRead.user_id == current_user.id
+        ).all()
+    }
+    now = datetime.now(timezone.utc)
+    marked = 0
+    for n in visible:
+        record = existing.get(n.id)
+        if record is None:
+            db.add(NotificationRead(
+                notification_id=n.id,
+                user_id=current_user.id,
+                is_read=True,
+                read_at=now
+            ))
+            marked += 1
+        elif not record.is_read:
+            record.is_read = True
+            record.read_at = now
+            marked += 1
 
     db.commit()
 
-    return {"message": f"已标记 {len(unread_records)} 条通知为已读"}
+    return {"message": f"已标记 {marked} 条通知为已读", "marked_count": marked}

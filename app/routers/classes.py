@@ -2,15 +2,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
 from app.database import get_db
-from app.models import User, Class, Student, UserRole
+from app.models import User, Class, Student
 from app.schemas import ClassCreate, ClassUpdate, ClassResponse
 from app.auth import get_current_active_user
+from app.permissions import is_admin
 
 router = APIRouter(prefix="/api/classes", tags=["班级管理"])
 
 def get_accessible_class_ids(user: User, db: Session) -> List[int]:
-    """获取用户可访问的班级ID列表"""
-    if user.role == UserRole.ADMIN:
+    """获取用户可访问的班级ID列表（角色判断统一走 app.permissions，大小写容错）"""
+    if is_admin(user):
         classes = db.query(Class).all()
         return [c.id for c in classes]
     elif user.class_id:
@@ -44,7 +45,7 @@ def create_class(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以创建班级")
     
     new_class = Class(name=class_data.name, grade=class_data.grade)
@@ -79,7 +80,7 @@ def update_class(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以修改班级")
     
     class_obj = db.query(Class).filter(Class.id == class_id).first()
@@ -104,7 +105,7 @@ def delete_class(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    if current_user.role != UserRole.ADMIN:
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="只有管理员可以删除班级")
     
     class_obj = db.query(Class).filter(Class.id == class_id).first()
@@ -114,7 +115,28 @@ def delete_class(
     students = db.query(Student).filter(Student.class_id == class_id).count()
     if students > 0:
         raise HTTPException(status_code=400, detail="该班级下还有学生，无法删除")
-    
-    db.delete(class_obj)
-    db.commit()
+
+    # 班级是聚合根：先清理仅依附于该班级的附属数据，避免外键报错导致删除 500
+    from app.models import (
+        ClassSubject, Score, Attendance, Homework, Notification,
+        SeatingChart, ExamFullScore
+    )
+    try:
+        db.query(Score).filter(Score.class_id == class_id).delete(synchronize_session=False)
+        db.query(Attendance).filter(Attendance.class_id == class_id).delete(synchronize_session=False)
+        db.query(Homework).filter(Homework.class_id == class_id).delete(synchronize_session=False)
+        db.query(SeatingChart).filter(SeatingChart.class_id == class_id).delete(synchronize_session=False)
+        db.query(ExamFullScore).filter(ExamFullScore.class_id == class_id).delete(synchronize_session=False)
+        db.query(ClassSubject).filter(ClassSubject.class_id == class_id).delete(synchronize_session=False)
+        # 班级通知解除班级归属（保留通知内容，避免误删他人可见的全校/班级通知记录）
+        db.query(Notification).filter(Notification.class_id == class_id).update(
+            {Notification.class_id: None}, synchronize_session=False)
+        # 教师账号与该班级解绑，避免外键残留
+        db.query(User).filter(User.class_id == class_id).update(
+            {User.class_id: None}, synchronize_session=False)
+        db.delete(class_obj)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"删除班级失败：{e}")
     return {"message": "班级删除成功"}

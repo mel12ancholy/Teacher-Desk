@@ -5,14 +5,11 @@ from app.database import get_db
 from app.models import User, PageAccessConfig
 from app.schemas import PageAccessBatchUpdate, PageAccessResponse, MyPageAccessResponse
 from app.auth import get_current_active_user
+from app.permissions import is_admin
 
 router = APIRouter(prefix="/api/page-access", tags=["页面访问配置"])
 
 VALID_ROLES = {"admin", "class_teacher", "teacher"}
-
-
-def _is_admin(user: User) -> bool:
-    return (user.role or "").lower() == "admin"
 
 
 @router.get("/my", response_model=MyPageAccessResponse)
@@ -37,7 +34,7 @@ def get_all_page_access(
     current_user: User = Depends(get_current_active_user)
 ):
     """查询全部页面访问配置（仅管理员）"""
-    if not _is_admin(current_user):
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="仅管理员可管理页面访问配置")
     return db.query(PageAccessConfig).order_by(PageAccessConfig.role, PageAccessConfig.page_path).all()
 
@@ -52,7 +49,7 @@ def batch_update_page_access(
 
     幂等 upsert：存在则更新，不存在则新增。
     """
-    if not _is_admin(current_user):
+    if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="仅管理员可管理页面访问配置")
 
     for item in data.configs:

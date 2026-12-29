@@ -1,0 +1,16 @@
+{
+  "pageTitle": "⟦Págé Áççéšš Máñágéméñt⟧",
+  "saveConfig": "⟦Šávé çóñfígúrátíóñ⟧",
+  "cardTitle": "⟦Págé víšíbílítý bý rólé⟧",
+  "headerTip": "⟦Túrñíñg óff á págé hídéš ít fróm thát rólé'š šídébár méñú, áñd díréçt víšítš rédíréçt tó Dášhbóárd. Dášhbóárd áñd Prófílé áré álwáýš víšíblé, áñd ádmíñíštrátórš çáñ álwáýš ópéñ Págé Áççéšš.⟧",
+  "pageName": "⟦Págé ñámé⟧",
+  "pagePath": "⟦Págé páth⟧",
+  "menuPageType": "⟦Méñú págé⟧",
+  "featurePageType": "⟦Féátúré págé⟧",
+  "adminOnlyColumn": "⟦Ádmíñ óñlý⟧",
+  "adminOnlyTooltip": "⟦Óñlý ádmíñíštrátórš çáñ áççéšš thíš págé⟧",
+  "protectedTooltip": "⟦Prótéçtéd ágáíñšt lóçkóút; çáññót bé híddéñ⟧",
+  "checkboxLabel": "⟦Víšíblé tó⟧ {role}: {page}",
+  "saveSuccessMessage": "⟦Págé áççéšš çóñfígúrátíóñ šávéd⟧",
+  "saveFailed": "⟦Fáíléd tó šávé çóñfígúrátíóñ⟧"
+}

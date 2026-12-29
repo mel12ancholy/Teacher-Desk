@@ -1,0 +1,44 @@
+{
+  "name": "teacher-desk",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "python scripts/dev.py",
+    "dev:api": "python run.py --reload",
+    "dev:web": "npm run dev --workspace=@teacher-desk/web",
+    "dev:parent": "npm run dev --workspace=@teacher-desk/parent",
+    "build": "npm run build --workspace=@teacher-desk/web --workspace=@teacher-desk/parent",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage && node scripts/check_coverage_thresholds.mjs",
+    "i18n:extract": "node scripts/i18n_extract.mjs",
+    "i18n:check": "node scripts/i18n_check.mjs",
+    "i18n:pseudo": "node scripts/build_pseudolocale.mjs",
+    "check:docs": "python scripts/check_doc_links.py --check-backticks",
+    "check:versions": "python scripts/sync_or_check_version.py --check",
+    "build:package": "python tools/build_release.py"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0",
+    "@tanstack/react-query": "^5",
+    "@testing-library/jest-dom": "^6",
+    "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4.3",
+    "@vitest/coverage-v8": "^2.1",
+    "jsdom": "^25",
+    "react-router-dom": "^7",
+    "tailwindcss": "^4.0",
+    "typescript": "^5.7",
+    "vite": "^6.0",
+    "vitest": "^2.1"
+  }
+}

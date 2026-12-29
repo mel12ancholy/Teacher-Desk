@@ -1,0 +1,16 @@
+{
+  "pageTitle": "Page Access Management",
+  "saveConfig": "Save configuration",
+  "cardTitle": "Page visibility by role",
+  "headerTip": "Turning off a page hides it from that role's sidebar menu, and direct visits redirect to Dashboard. Dashboard and Profile are always visible, and administrators can always open Page Access.",
+  "pageName": "Page name",
+  "pagePath": "Page path",
+  "menuPageType": "Menu page",
+  "featurePageType": "Feature page",
+  "adminOnlyColumn": "Admin only",
+  "adminOnlyTooltip": "Only administrators can access this page",
+  "protectedTooltip": "Protected against lockout; cannot be hidden",
+  "checkboxLabel": "Visible to {role}: {page}",
+  "saveSuccessMessage": "Page access configuration saved",
+  "saveFailed": "Failed to save configuration"
+}

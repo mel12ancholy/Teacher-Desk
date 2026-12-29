@@ -1,3 +1,5 @@
+# 依赖声明与版本同步自 pyproject.toml（[project.dependencies] 与 [project.optional-dependencies].dev）。
+# 推荐安装开发环境：python -m pip install -e ".[dev]"；本文件保留原锁定行以兼容 pip install -r requirements.txt。
 fastapi==0.109.0
 uvicorn==0.27.0
 sqlalchemy==2.0.25

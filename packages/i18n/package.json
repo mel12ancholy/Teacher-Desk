@@ -1,0 +1,22 @@
+{
+  "name": "@teacher-desk/i18n",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "i18next": "^27",
+    "i18next-icu": "^2.7",
+    "intl-messageformat": "^11",
+    "react-i18next": "^18"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  }
+}

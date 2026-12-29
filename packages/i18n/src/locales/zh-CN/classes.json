@@ -1,0 +1,20 @@
+{
+  "pageTitle": "班级管理",
+  "pageDescription": "查看与维护班级基础信息；新增、修改和删除班级仅管理员可用。",
+  "addClass": "新增班级",
+  "editClass": "编辑班级",
+  "className": "班级名称",
+  "classNamePlaceholder": "如: 高一(1)班",
+  "grade": "年级",
+  "studentCount": "学生人数",
+  "createdAt": "创建时间",
+  "classNameRequired": "请输入班级名称",
+  "gradeInvalid": "年级必须为 1-12 的整数",
+  "deleteConfirmMessage": "确定删除该班级吗?",
+  "createSuccess": "创建成功",
+  "updateSuccess": "修改成功",
+  "deleteSuccess": "删除成功",
+  "deleteFailed": "删除失败",
+  "loadFailed": "加载班级失败",
+  "operationFailed": "操作失败"
+}

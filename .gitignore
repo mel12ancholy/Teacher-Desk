@@ -1,5 +1,5 @@
 # ============================================================
-# DD-CLASS 班级管理系统 .gitignore
+# Teacher Desk（班主任工作台） .gitignore
 # 适用于同步到个人仓库：排除本地环境、依赖、构建产物与敏感配置
 # 注意：.env 排除，但 .env.example（配置模板）必须保留在仓库中
 # ============================================================
@@ -29,6 +29,7 @@ app/dd_class/
 .ruff_cache/
 .coverage
 coverage.xml
+coverage-backend.xml
 htmlcov/
 
 # ---------- 环境配置（.env 含 SECRET_KEY/DATABASE_URL，绝不入库） ----------
@@ -38,22 +39,22 @@ htmlcov/
 
 # ---------- 日志与临时文件 ----------
 *.log
-logs/
+/logs/
 *.tmp
 *.bak
 *.orig
 *.py.bak
 
-# ---------- 手工脚本（易产生的一次性调试脚本，防止误入库） ----------
-migrate_*.py
-fix_*.py
-create_*.py
-add_*.py
-check_*.py
-update_*.py
-init_*.py
-temp_*.py
-test_*.py
+# ---------- 根目录手工脚本（仅锚定根目录一次性调试脚本，tests/ 与 scripts/ 下文件正常跟踪） ----------
+/migrate_*.py
+/fix_*.py
+/create_*.py
+/add_*.py
+/check_*.py
+/update_*.py
+/init_*.py
+/temp_*.py
+/test_*.py
 
 # ---------- Node ----------
 node_modules/
@@ -67,10 +68,6 @@ yarn-error.log*
 dist/
 build/
 .vite/
-frontend/dist/
-frontend/.vite/
-parent-portal/dist/
-parent-portal/.vite/
 
 # ---------- 运行时数据 ----------
 uploads/
@@ -104,3 +101,16 @@ tools/cpolar/
 Thumbs.db
 ehthumbs.db
 desktop.ini
+
+# ---------- Teacher Desk 2.0 打包产物、内嵌静态目录与工具缓存 ----------
+release-dist/
+.package-staging/
+.package-cache/
+app/static/
+coverage/
+.superpowers/
+.cache/
+*.tsbuildinfo
+junit-*.xml
+acceptance-report.json
+acceptance-failure-logs/

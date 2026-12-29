@@ -1,0 +1,14 @@
+{
+  "appTitle": "家长端口",
+  "systemNameFallback": "班级管理系统",
+  "navHome": "首页",
+  "navScores": "成绩查询",
+  "navHomework": "班级作业",
+  "navNotifications": "班级通知",
+  "studentFallback": "学生",
+  "switchLanguage": "切换语言",
+  "exitBinding": "退出绑定",
+  "logout": "退出登录",
+  "pageTitleFallback": "家长端",
+  "openNavigation": "打开导航"
+}

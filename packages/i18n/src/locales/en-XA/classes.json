@@ -1,0 +1,20 @@
+{
+  "pageTitle": "⟦Çlášš Máñágéméñt⟧",
+  "pageDescription": "⟦Víéw áñd máñágé çlášš íñfórmátíóñ. Çréátíñg, édítíñg, áñd délétíñg çláššéš áré réštríçtéd tó ádmíñíštrátórš.⟧",
+  "addClass": "⟦Ádd Çlášš⟧",
+  "editClass": "⟦Édít Çlášš⟧",
+  "className": "⟦Çlášš Ñámé⟧",
+  "classNamePlaceholder": "⟦é.g. Grádé 10 (1)⟧",
+  "grade": "⟦Grádé⟧",
+  "studentCount": "⟦Štúdéñtš⟧",
+  "createdAt": "⟦Çréátéd Át⟧",
+  "classNameRequired": "⟦Pléášé éñtér á çlášš ñámé⟧",
+  "gradeInvalid": "⟦Grádé múšt bé áñ íñtégér bétwééñ 1 áñd 12⟧",
+  "deleteConfirmMessage": "⟦Áré ýóú šúré ýóú wáñt tó délété thíš çlášš?⟧",
+  "createSuccess": "⟦Çlášš çréátéd šúççéššfúllý⟧",
+  "updateSuccess": "⟦Çlášš úpdátéd šúççéššfúllý⟧",
+  "deleteSuccess": "⟦Çlášš délétéd šúççéššfúllý⟧",
+  "deleteFailed": "⟦Fáíléd tó délété çlášš⟧",
+  "loadFailed": "⟦Fáíléd tó lóád çláššéš⟧",
+  "operationFailed": "⟦Ópérátíóñ fáíléd⟧"
+}

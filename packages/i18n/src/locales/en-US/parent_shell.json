@@ -1,0 +1,14 @@
+{
+  "appTitle": "Parent Portal",
+  "systemNameFallback": "Class Management",
+  "navHome": "Home",
+  "navScores": "Scores",
+  "navHomework": "Homework",
+  "navNotifications": "Notifications",
+  "studentFallback": "Student",
+  "switchLanguage": "Switch language",
+  "exitBinding": "Exit binding",
+  "logout": "Log out",
+  "pageTitleFallback": "Parent Portal",
+  "openNavigation": "Open navigation"
+}

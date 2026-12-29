@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "baseUrl": ".",
+    "types": ["vite/client", "vitest/globals", "node"],
+    "paths": {
+      "@web/*": ["apps/web/src/*"],
+      "@parent/*": ["apps/parent/src/*"],
+      "@teacher-desk/ui": ["packages/ui/src/index.ts"],
+      "@teacher-desk/shared": ["packages/shared/src/index.ts"],
+      "@teacher-desk/i18n": ["packages/i18n/src/index.ts"]
+    }
+  },
+  "include": [
+    "apps/*/src",
+    "packages/*/src",
+    "apps/*/vite.config.ts",
+    "scripts/**/*.ts",
+    "tests/frontend",
+    "vitest.config.ts"
+  ]
+}

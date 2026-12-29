@@ -22,9 +22,9 @@ os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-do-not-use-in-prod"
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import ratelimit  # noqa: E402
-from app.auth import get_password_hash  # noqa: E402
-from app.database import SessionLocal  # noqa: E402
+from app.core import ratelimit  # noqa: E402
+from app.core.security import get_password_hash  # noqa: E402
+from app.core.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402  导入即完成建表 + 标准科目种子
 from app.models import Class, Student, User  # noqa: E402
 

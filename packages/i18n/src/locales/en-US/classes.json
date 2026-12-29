@@ -1,0 +1,20 @@
+{
+  "pageTitle": "Class Management",
+  "pageDescription": "View and manage class information. Creating, editing, and deleting classes are restricted to administrators.",
+  "addClass": "Add Class",
+  "editClass": "Edit Class",
+  "className": "Class Name",
+  "classNamePlaceholder": "e.g. Grade 10 (1)",
+  "grade": "Grade",
+  "studentCount": "Students",
+  "createdAt": "Created At",
+  "classNameRequired": "Please enter a class name",
+  "gradeInvalid": "Grade must be an integer between 1 and 12",
+  "deleteConfirmMessage": "Are you sure you want to delete this class?",
+  "createSuccess": "Class created successfully",
+  "updateSuccess": "Class updated successfully",
+  "deleteSuccess": "Class deleted successfully",
+  "deleteFailed": "Failed to delete class",
+  "loadFailed": "Failed to load classes",
+  "operationFailed": "Operation failed"
+}

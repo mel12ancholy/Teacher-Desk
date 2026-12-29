@@ -1,163 +1,222 @@
-# DD-CLASS 班主任工作台
+# Teacher Desk（班主任工作台，原 DD-CLASS）
 
-[![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.109+-green.svg)](https://fastapi.tiangolo.com/)
-[![Vue.js](https://img.shields.io/badge/Vue.js-3.4+-42b883.svg)](https://vuejs.org/)
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.109.0-009688.svg)](https://fastapi.tiangolo.com/)
+[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4.svg)](https://tailwindcss.com/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 
-**面向班主任日常工作的班级管理系统** —— 学生/成绩/考勤/座位/德育/积分一站式管理，深度成绩分析，家长免登录查询端口。本地/局域网部署，数据自主可控。
+**Teacher Desk（班主任工作台）** 面向班主任与任课教师的日常班级管理：学生、成绩、考勤、座位、操行（德育）、积分一站式管理，深度考试报告与学生分析，以及凭 8 位家长码免登录查询的家长端。支持本地 / 局域网部署、单端口内嵌 SPA 运行或独立前后端部署，数据自主可控。
 
-> 基于开源项目 [joyapple/DD-CLASS](https://github.com/joyapple/DD-CLASS) 的深度二开定制版（遵循 Apache-2.0，同样开源免费）。
-
----
+> 2.0 版本基于开源项目 [joyapple/DD-CLASS](https://github.com/joyapple/DD-CLASS) 深度定制演进（Apache-2.0），将前端从 Vue 3 + Element Plus 全面迁移到 **React 19 + Tailwind CSS v4 + TypeScript strict** 的 npm workspaces Monorepo，后端重构为 **FastAPI 20 领域模块** 并保持 API 与数据库表结构兼容。详见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## 界面预览
 
 | 登录 | 数据仪表盘 |
 |---|---|
-| ![登录](docs/images/login.png) | ![仪表盘](docs/images/dashboard.png) |
+| ![登录](docs/assets/images/login.png) | ![仪表盘](docs/assets/images/dashboard.png) |
 
 | 学生管理 | 考试报告（成绩分析） |
 |---|---|
-| ![学生管理](docs/images/students.png) | ![考试报告](docs/images/exam-report.png) |
+| ![学生管理](docs/assets/images/students.png) | ![考试报告](docs/assets/images/exam-report.png) |
 
-| 考试报告图表区 | 学生分析 |
+| 考试报告图表 | 学生个体分析 |
 |---|---|
-| ![考试报告图表](docs/images/exam-report-charts.png) | ![学生分析](docs/images/student-analysis.png) |
+| ![考试报告图表](docs/assets/images/exam-report-charts.png) | ![学生分析](docs/assets/images/student-analysis.png) |
 
----
+## 架构总览
 
-## 功能一览
+```mermaid
+flowchart LR
+    subgraph Browser["浏览器"]
+        W["教师端 React 19\napps/web (22 路由)"]
+        P["家长端 React 19\napps/parent (5 路由)"]
+    end
 
-### 基础功能
-- **用户认证与权限**：JWT 登录；管理员 / 班主任 / 任课教师三角色，班级数据隔离，操作日志
-- **学生管理**：档案、班级内唯一学号、Excel 批量导入导出、批量修改/删除、8 位家长码
-- **成绩管理**：录入/导入（按考试类型筛选）、按条件**一键批量删除**历史成绩（实时条数预览 + 二次确认）
-- **科目满分体系**：三层满分配置（科目默认 → 科目×考试类型默认 → 场次实例可改）；录入/导入按满分校验；及格线=满分 60%
-- **年级均分参照**：一键录入学期/考试类型/日期/科目的年级平均分（联考场景），成绩管理与成绩分析处处参照
-- **考勤管理**：出勤/缺勤/迟到/请假、日历视图、全班批量登记、Excel 导入导出
-- **作业与通知**：按班级/科目布置作业，**截止状态一目了然**（进行中/即将截止≤24h/已截止/已归档标签+剩余时间），检查完成后一键归档（可取消），默认列表只看未归档；全校/班级通知、置顶与已读管理
-- **家长端口**：家长凭 8 位码免装 App 免注册，手机端查孩子成绩/作业/通知/考勤
+    subgraph Packages["共享 workspace 包"]
+        UI["@teacher-desk/ui\nTailwind v4 组件库"]
+        SH["@teacher-desk/shared\nHTTP / Excel"]
+        I18N["@teacher-desk/i18n\ni18next + ICU\nzh-CN / en-US / en-XA"]
+    end
 
-### 二开定制功能 ✨
-- **换座位**：可视化拖拽排座、随机排序、Excel 导入导出、历史座次存档（历史日期只读）
-- **超行分记录**：汇总 + 明细双表，汇总恒等于明细分值之和（后端自动重算）
-- **任课教师管理** / **班级科目配置**（授课与成绩相关独立开关）
-- **数据仪表盘**：学生/班级/成绩/考勤概览、最近考试概况（得分率/三率/进退步/临界生+各科得分率图）、超行分榜、**最近未归档作业**（带截止状态）、最近成绩记录
-- **页面访问管理**：按角色灰度隐藏/恢复页面
-- **成绩分析**（与成绩管理筛选联动跳转）：
-  - **考试报告**：核心指标（中位数/标准差）、优秀/及格/低分三率、各科满分与得分率（含录入的年级均分对照）、得分率分段分布、科目均衡雷达图（班级 vs 年级）、全员名次与**进退步对照**、单科名次、**临界生名单**（提优补差）、本场满分设置
-  - **学生分析**：班级排名趋势（可多选考试）、单科分析、薄弱科目（按得分率）、单科多人趋势对比
+    subgraph Server["Python 3.10+ 后端（默认端口 8001）"]
+        CLI["teacher-desk / run.py\napp.cli + bootstrap"]
+        API["FastAPI app.main\n20 领域模块 app.modules.*"]
+        AUTH["JWT (python-jose) + bcrypt\n权限 app.core.permissions\n限流 app.core.ratelimit"]
+        ORM["SQLAlchemy 2.0 + Alembic\n26 张数据表"]
+    end
 
-### 安全加固
-SECRET_KEY 弱密钥拒启 ｜ 家长端/登录接口双层限流（防暴力枚举）｜ 公开注册收归管理员 ｜ 重置密码随机化 ｜ CORS 白名单
+    DB[("SQLite（默认）\n或 PostgreSQL 14+")]
 
-### 工程化
-Alembic 数据库迁移（启动自动接入）｜ 统一权限模块 ｜ pytest 回归测试（40 用例）+ 全模块 API 冒烟脚本（82 项检查）｜ 千行页面组件化拆分
+    W --> UI & SH & I18N
+    P --> UI & SH & I18N
+    W -- "开发: Vite 代理 /api -> 8001\n单包: 同源 /api" --> API
+    P -- "开发: Vite 代理 /api -> 8001\n单包: 同源 /parent/ -> /api" --> API
+    API --> AUTH --> ORM --> DB
+    CLI --> API
+    CLI -. "内嵌静态托管" .-> W
+    CLI -. "内嵌静态托管 /parent/" .-> P
+```
 
----
+### 目录地图
 
-## 快速开始（零依赖体验，4 步）
+| 目录 | 说明 |
+|---|---|
+| `app/` | FastAPI 后端：`main.py` 应用工厂、`cli.py`/`bootstrap.py` 启动与初始化、`core/` 配置/安全/权限/限流/SPA、`modules/<domain>/` 20 个领域模块、`alembic/` 数据库迁移 |
+| `apps/web/` | 教师端 React 19 应用（22 个注册 URL，默认开发端口 3000），`bin/serve.mjs` 为零依赖静态/反代服务 |
+| `apps/parent/` | 家长端 React 19 应用（5 个 URL，默认开发端口 5174，单包内嵌挂载 `/parent/`），`bin/serve.mjs` |
+| `packages/ui/` | 基于 Tailwind CSS v4 与最少 Radix 的共享组件库（表单、表格、弹层、反馈、ECharts 封装） |
+| `packages/shared/` | 共享 HTTP 客户端（Axios 拦截器解包 `response.data`）与 Excel 读写 |
+| `packages/i18n/` | i18next + ICU 初始化、Intl 格式化、`import.meta.glob` 聚合的多语言 JSON 资源 |
+| `scripts/` | `dev.py` 三进程开发编排、i18n 提取/检查/伪本地化脚本、版本与文档检查脚本 |
+| `tools/` | `build_release.py` 打包、`verify_package.py` 独立黑盒验收、`smoke_full_api.py` API 冒烟 |
+| `tests/` | pytest 后端/打包/文档/CI 测试、Vitest 共享 setup 与基线 fixture |
+| `.github/workflows/` | `ci.yml`（后端/前端/打包验收三 job）与 `release.yml`（tag 构建 + 幂等 GitHub Release 发布） |
+| `docs/` | 功能文档、架构与 ADR、交付运维文档与截图资产 |
 
-默认使用 **SQLite 免安装数据库**，clone 后 5 分钟跑起来：
+## 快速开始（方式一：开发者 Monorepo）
+
+要求：**Python >= 3.10**（建议 3.11）、**Node.js >= 20.19（推荐 Node 22）** 与 npm 10+。
 
 ```bash
-# 1. 克隆并安装后端依赖
-git clone https://github.com/mel12ancholy/Teacher-Desk.git
-cd Teacher-Desk
+# 1. 后端依赖（虚拟环境）
 python -m venv .venv
-.venv\Scripts\activate            # Windows（Linux/Mac: source .venv/bin/activate）
-pip install -r requirements.txt
+# Windows PowerShell: .venv\Scripts\Activate.ps1   |   Windows cmd: .venv\Scripts\activate.bat
+# Linux / macOS:      source .venv/bin/activate
+python -m pip install -e ".[dev]"
 
-# 2. 启动后端（首次运行自动生成 .env：SQLite + 随机密钥 + 自动探测本机 IP）
-python run.py
+# 2. 前端依赖（在仓库根目录一次安装所有 workspace）
+npm install
 
-# 3. 启动班主任端（新终端）
-cd frontend && npm install && npm run dev
-
-# 4. 启动家长端（新终端）
-cd parent-portal && npm install && npm run dev
+# 3. 一键同时启动后端 (8001)、教师端 Vite (3000)、家长端 Vite (5174)
+npm run dev
 ```
 
-> 种子数据说明：首次启动会初始化演示账号、班级与 13 个标准科目；示例学生成绩种子文件含真实学生信息，**未包含在仓库中**，克隆部署会自动跳过（不影响使用），可通过「学生管理 → 批量导入」录入自己的学生名单。
+也可以分开启动：
 
-| 入口 | 地址 | 默认账号 |
+```bash
+python run.py --reload            # 或 npm run dev:api；源码模式首次自动建表/迁移/种子
+npm run dev:web                   # 教师端 http://localhost:3000（Windows 也可双击 start-web.bat）
+npm run dev:parent                # 家长端 http://localhost:5174（Windows 也可双击 start-parent.bat）
+```
+
+| 入口 | 地址 | 凭证 |
 |---|---|---|
-| 班主任端 | http://localhost:3000 | `admin / admin123`（管理员）、`teacher1 / 123456`（班主任） |
-| 家长端 | http://localhost:5174 | 学生家长码（班主任端「学生管理」生成） |
-| API 文档 | http://localhost:8001/docs | Swagger UI |
+| 教师端（开发 Vite） | `http://localhost:3000` | `admin / admin123`（管理员）、`teacher1 / 123456`（班主任） |
+| 家长端（开发 Vite） | `http://localhost:5174` | 在学生管理中为学生生成的 8 位家长码（默认有效期 1 年，可吊销） |
+| 后端 API / Swagger | `http://localhost:8001/docs` | `GET /health` 健康检查 |
 
-> ⚠️ 首次部署后请尽快修改默认密码（右上角头像 → 个人中心）。
-> 种子数据（幂等）：演示班级、13 个标准科目、示例学生与成绩。
+- 开发模式下 Vite 将 `/api` 代理到 `http://127.0.0.1:8001`（可用 `.env` 的 `BACKEND_PORT` 或环境变量 `BACKEND_TARGET` 调整）。
+- 首次运行若无 `.env` 会自动生成（随机 `SECRET_KEY` + 默认 SQLite `ddclass.db`）。`SECRET_KEY` 为空或命中模板弱密钥时后端**拒绝启动**并提示可复制的随机密钥。
+- **安全提醒**：`admin/admin123`、`teacher1/123456` 仅为本地初始种子账号，首次登录后请立即在「个人中心」修改或让用户管理重置；生产部署务必换强密码、强 `SECRET_KEY` 并改用 PostgreSQL。
 
-### 生产环境建议（PostgreSQL）
+## 快速开始（方式二：安装单端口 wheel 软件包）
 
-SQLite 适合个人体验与单机使用；多人同时使用建议 PostgreSQL：
+无需 Node.js、无需单独启动前端。构建好的 wheel 内嵌了教师端（`/`）与家长端（`/parent/`）的 React 生产产物：
 
-```sql
-CREATE DATABASE ddclass;
+```bash
+# 安装打包产物（或从 PyPI/Release 下载 wheel 后安装）
+python -m pip install release-dist/teacher_desk-2.0.0-py3-none-any.whl
+
+# 在独立的运行目录执行（自动生成该目录的 .env 与 ddclass.db，或指定 --data-dir）
+mkdir teacher-desk-runtime && cd teacher-desk-runtime
+teacher-desk
 ```
 
-编辑 `.env` 中 `DATABASE_URL` 为 `postgresql://用户名:密码@127.0.0.1:5432/ddclass`，重启 `python run.py` 即自动建表迁移。
+| 入口 | 单包模式地址 |
+|---|---|
+| 教师端 SPA | `http://localhost:8001/`（深链如 `/students` 直接回退 `index.html`） |
+| 家长端 SPA | `http://localhost:8001/parent/`（`/parent/login`、`/parent/scores` 同理） |
+| API 与文档 | `http://localhost:8001/api/...`、`http://localhost:8001/docs` |
 
-局域网访问：其他设备访问 `http://<SERVER_IP>:端口`（`.env` 的 `SERVER_IP` 换网络后修改即可；Windows 防火墙放行 8001/3000/5174）。
+常用 CLI 参数：`--host`、`--port`、`--data-dir DIR`、`--env-file PATH`、`--init-only`、`--no-xlsx`、`--no-seed`、`--reset-db`（危险：清库重建）、`--no-ui`、`--static-dir DIR`、`--reload`。完整参数见 `teacher-desk --help` 与[配置与部署文档](./docs/delivery/configuration-and-deployment.md)。
 
----
+## 国际化（i18n）与伪本地化 QA
 
-## 系统组成
+- 界面与运行时语言：`zh-CN`（默认）、`en-US`；所有可见文案通过 `t('namespace:key', vars)` / `Trans` 与 ICU MessageFormat 渲染，日期、数字、百分比使用 `Intl` 格式化。
+- 切换方式：右上角语言切换器，或 URL 参数 `?lang=zh-CN` / `?lang=en-US`（`?lang=` 优先级最高并写入 `localStorage` 的 `app_locale`，同时更新 `<html lang>`）。
+- 伪本地化 QA 语言 `en-XA`：将英文资源加宽并以方括号包裹、保留 ICU 占位符，用于排查硬编码漏翻与长文案溢出。开发模式（`npm run dev`）与测试模式默认可用 `?lang=en-XA` 直接访问；生产构建如需开启需设置 `VITE_ENABLE_PSEUDO_LOCALE=true` 并先执行 `npm run i18n:pseudo` 生成 `en-XA` 资源。
 
-| 组件 | 技术栈 | 端口 |
-|---|---|---|
-| 后端 API | FastAPI + SQLAlchemy 2.0 + Pydantic v2 | 8001 |
-| 班主任端 | Vue 3 + Element Plus + Vite + Pinia + ECharts | 3000 |
-| 家长端 | Vue 3 + Element Plus + Vite | 5174 |
-| 数据库 | SQLite（默认）/ PostgreSQL 14+（生产建议） | — |
+## 测试、类型与覆盖率
 
-三个服务的地址、端口、数据库连接统一配置在根目录 `.env`（`python run.py` 首次运行自动生成）。
+```bash
+# 后端 pytest（含 API/表/OpenAPI 基线一致性、权限、满分、删除级联、打包、文档与 workflow 测试）
+python -m pytest tests -q
 
-## 项目结构
+# 前端静态检查与测试
+npm run typecheck          # tsc -p tsconfig.json --noEmit
+npm run test               # Vitest 全量
+npm run test:coverage      # Vitest V8 覆盖率（输出 coverage/ 与 junit-frontend.xml）
 
-```
-DD-CLASS/
-├── app/                        # 后端（FastAPI）
-│   ├── routers/                # 20 个 API 路由模块
-│   ├── models.py               # ORM 模型
-│   ├── scoring.py              # 满分三层解析与得分率口径
-│   ├── ratelimit.py            # 家长端/登录限流
-│   └── permissions.py          # 统一角色权限
-├── frontend/                   # 班主任端（Vue 3）
-│   ├── src/views/              # 页面
-│   ├── src/components/         # 弹窗/图表子组件
-│   └── src/composables/        # 组合式函数
-├── parent-portal/              # 家长端（Vue 3）
-├── alembic/                    # 数据库迁移
-├── tests/                      # pytest 回归测试
-├── tools/smoke_full_api.py     # 全模块 API 冒烟脚本
-├── run.py                      # 一键启动（自动初始化 + 可选 cpolar 公网隧道）
-└── docs/                       # 功能说明 / 部署指南 / 截图
+# 门禁脚本
+npm run i18n:check         # AST 扫描硬编码中文 / t()+ 拼接，及 en-US 未翻译占位
+npm run check:versions     # pyproject/npm/lock/__version__ 与 CHANGELOG 一致性
+npm run check:docs         # Markdown 相对链接、21 篇领域文档 10 节结构、docs/README.md 定位矩阵
+npm run build              # 构建 apps/web 与 apps/parent 生产 dist
 ```
 
-## 常见问题
+覆盖率门槛：`packages/shared` 与 `packages/i18n` 按 per-file glob 阈值要求 lines/functions/statements ≥ 80%、branches ≥ 75%；教师端（95/95/90/80）与家长端（95/95/90/70）聚合阈值按实测向下取整到 5 的倍数，由 `scripts/check_coverage_thresholds.mjs` 在 `npm run test:coverage` 中链式强制校验（详见 `vitest.config.ts` 与[测试架构文档](./docs/architecture/testing.md)）。后端集成测试统一使用隔离测试库，不要与正在运行的开发库混用。
 
-**登录提示 500 / bcrypt 报错？** `pip install bcrypt==4.0.1`
+## 软件包产物与黑盒验收
 
-**端口被占用？** `netstat -ano | findstr :8001` 后结束残留进程；Windows 下多个 uvicorn 残留会路由异常。
+执行完整构建（自动校验版本、构建 root base 与 `/parent/` base、内嵌打包 wheel、生成两个独立 npm `.tgz` 与验收 zip，并在结束后恢复工作树）：
 
-**改了 .env 不生效？** `.env` 在启动时读取，需完全重启（`--reload` 只监视 `.py`）。
+```bash
+python tools/build_release.py
+```
 
-**启动报「SECRET_KEY 未配置」？** 安全守卫生效：直接 `python run.py` 会自动生成含随机密钥的 `.env`；手动配置时报错信息中附带了可直接使用的随机密钥。
+`release-dist/` 产物：
 
-**家长端提示「访问频繁」？** 家长码暴力枚举防护被触发，等 1～15 分钟自动解除。
+| 文件 | 用途 |
+|---|---|
+| `teacher_desk-2.0.0-py3-none-any.whl` | 内嵌双 SPA 的单端口 Python 包，提供 `teacher-desk` 命令 |
+| `teacher-desk-web-2.0.0.tgz` | 教师端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-web` bin） |
+| `teacher-desk-parent-2.0.0.tgz` | 家长端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-parent` bin） |
+| `teacher-desk-2.0.0-acceptance.zip` | 含 3 个包文件、`verify.py`、`manifest.json`、内部 `SHA256SUMS.txt`、README 与 `docs/` 的自包含验收包 |
+| `SHA256SUMS.txt`、`manifest.json`、`README.md` | 顶层校验清单与元数据 |
 
-更多内容见 `docs/` 目录：
+独立前端 `.tgz` 用法（自动托管 SPA 并代理 `/api` 与 `/health`）：
 
-- **[docs/功能说明.md](./docs/功能说明.md)** —— 角色权限、页面与接口清单、满分与得分率口径、删除级联语义、限流参数、遗留项
-- **[docs/部署指南.md](./docs/部署指南.md)** —— 环境要求、`.env` 配置、SQLite / PostgreSQL、启动方式、cpolar 公网访问、生产部署、全部 FAQ
+```bash
+node node_modules/@teacher-desk/web/bin/serve.mjs --port 3000 --api-target http://127.0.0.1:8001
+# 或环境变量：PORT=5174 API_TARGET=http://127.0.0.1:8001 node node_modules/@teacher-desk/parent/bin/serve.mjs
+```
 
-## 使用许可
+黑盒验收（仅用 Python 标准库 + 外部 node/npm 子进程，可在无源码目录执行）：
 
-Apache License 2.0，与原项目 [joyapple/DD-CLASS](https://github.com/joyapple/DD-CLASS) 一致：允许自由使用、修改和分发，商业使用请注明原作者出处。
+```bash
+python tools/verify_package.py --report release-dist/acceptance-report.json
+# 自动定位 release-dist 下唯一验收 zip；也可显式指定 --zip release-dist/teacher-desk-2.0.0-acceptance.zip
+# 首次排错可加 --keep-work-dir；成功默认自动清理临时 venv、SQLite 与子进程
+```
 
----
+详见[软件包与验收](./docs/delivery/packages-and-acceptance.md)。
 
-*Made with ❤️ based on [joyapple/DD-CLASS](https://github.com/joyapple/DD-CLASS)*
+## 版本、CHANGELOG 与手动发布（SemVer）
+
+- 版本号遵循 **SemVer**：当前 `2.0.0` 在 `pyproject.toml`、`app/__init__.py`（`__version__`）、根及全部 5 个 workspace `package.json`、`package-lock.json` 中严格一致，并由 `scripts/sync_or_check_version.py` 校验。
+- `CHANGELOG.md` 遵循英文 Keep a Changelog：`[Unreleased]` 置顶且发布时为空，历史版本严格倒序，链接引用块固定在文件末尾。发布前将变更整理进新版本 section，运行 `python scripts/sync_or_check_version.py --check --tag vX.Y.Z` 自检。
+- CI 配置见[CI/CD 文档](./docs/delivery/ci-cd.md)：`push` 到 `main` / PR 触发 `CI`；推送 `v*` tag 或手动触发 `Release`（输入 tag）会校验 tag 与版本一致、跑完全部测试与黑盒包验收后，以最小 `contents: write` 权限幂等创建/更新 GitHub Release。
+- **手动发布命令（本项目维护流程默认不自动执行任何 git 写操作）**：
+
+```bash
+git add -A
+git commit -m "release: v2.0.0"
+git tag v2.0.0
+git push origin main
+git push origin v2.0.0
+```
+
+## 隐私与 `.env` 安全
+
+- `.env` 含 `SECRET_KEY`、`DATABASE_URL` 等敏感信息，已被 `.gitignore` 忽略，**绝不提交或打入任何软件包**；`.env.example` 仅含占位模板。后端与打包脚本不会读取或打包你的真实 `.env`。
+- 种子成绩文件 `七下期末.xlsx` 含真实学生信息，不入库也不进 wheel/tgz/zip；缺失时自动跳过学生与成绩种子（可用 `--no-xlsx` 强制跳过或 `--xlsx PATH` 指定本地副本）。
+- cpolar 二进制（`tools/cpolar/`）不随仓库分发；`PUBLIC_ACCESS=true` 仅用于临时公网测试，正式公网请使用 HTTPS 反向代理，并先修改全部默认密码。
+
+## 文档地图
+
+- **[文档总索引与“我要改什么”定位矩阵](docs/README.md)**（AI 阅读顺序 + 覆盖全部 20 领域的场景定位表）
+- 架构与设计：[架构总览](docs/architecture/overview.md) · [后端模块](docs/architecture/backend-modules.md) · [前端架构](docs/architecture/frontend-architecture.md) · [数据与权限](docs/architecture/data-and-permissions.md) · [目录约定](docs/architecture/directory-conventions.md) · [国际化](docs/architecture/i18n.md) · [测试体系](docs/architecture/testing.md)
+- 架构决策记录（ADR）：[ADR 0001 Monorepo/React/Tailwind](docs/architecture/adr/0001-domain-monorepo-react-tailwind.md) · [ADR 0002 软件包验收](docs/architecture/adr/0002-software-package-acceptance.md) · [ADR 0003 i18n 与版本化交付](docs/architecture/adr/0003-i18n-and-versioned-delivery.md)
+- 交付与运维：[开发指南](docs/delivery/development.md) · [配置与部署](docs/delivery/configuration-and-deployment.md) · [软件包与验收](docs/delivery/packages-and-acceptance.md) · [CI/CD](docs/delivery/ci-cd.md) · [版本与发布](docs/delivery/versioning-and-releases.md)
+- 领域文档：`docs/features/<domain>/README.md`（20 个后端领域各 10 节，另含 [parent_portal](docs/features/parent_portal/README.md) 与 [parent](docs/features/parent/README.md)），完整入口见 `docs/README.md`。

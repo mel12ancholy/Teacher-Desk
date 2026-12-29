@@ -1,0 +1,16 @@
+{
+  "pageTitle": "页面访问管理",
+  "saveConfig": "保存配置",
+  "cardTitle": "各角色可见页面配置",
+  "headerTip": "关闭后对应角色的侧边栏菜单将隐藏该页面，直接访问将被重定向到数据仪表盘；「数据仪表盘」与「个人中心」始终可见，管理员始终可访问「页面访问管理」",
+  "pageName": "页面名称",
+  "pagePath": "页面路径",
+  "menuPageType": "菜单页面",
+  "featurePageType": "功能页面",
+  "adminOnlyColumn": "仅管理员可见",
+  "adminOnlyTooltip": "该页面仅管理员可访问",
+  "protectedTooltip": "该页面为防锁死保护项，不可隐藏",
+  "checkboxLabel": "{role}可见：{page}",
+  "saveSuccessMessage": "页面访问配置已保存",
+  "saveFailed": "保存失败"
+}

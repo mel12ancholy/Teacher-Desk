@@ -180,7 +180,7 @@ jobs:
           from pathlib import Path
           tag = os.environ["RELEASE_TAG"]
           repo = os.environ["REPO_URL"]
-          zip_name = next(p.name for p in Path("upload").iterdir() if p.name.endswith("-win-x64-portable.zip")).name
+          zip_name = next(p.name for p in Path("upload").iterdir() if p.name.endswith("-win-x64-portable.zip"))
           lines = [
               "## Windows 绿色免安装版（普通用户推荐）",
               "",

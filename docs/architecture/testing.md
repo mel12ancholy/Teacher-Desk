@@ -69,7 +69,7 @@
 | `test_settings_persistence.py` | 系统设置持久化回归：`batch-update` upsert 与默认键幂等种子 | `POST /api/settings/batch-update` 存在更新/不存在新增、布尔值序列化为 `'true'/'false'`、非 admin 写 403、`GET /public` 公开且不含私有键泄露风险；种子重复执行不覆盖用户自定义值 |
 | `test_workflows.py` | GitHub Actions workflow 结构测试（Windows 友好、无需 bash） | 自定义 `GitHubActionsLoader`（基于 `SafeLoader` 的 YAML 1.2 布尔规则）解析 `ci.yml` 与 `release.yml` 的触发器、权限最小化、job 拓扑与 `needs`、upload 条件、关键命令与禁止引用仓库 secrets（详见 §6） |
 
-统计注意：**当前 pytest 全量实测 `169 passed, 2 subtests passed`（22 个测试文件 + `conftest.py`），后端行覆盖率 58.85% 达到 55% 门禁**。后续用例增减时，以 CI 实测全绿与 `pytest --collect-only -q` 实际收集数为准（旧《功能说明》写的「40 用例」等历史数字早已过时，切勿再引用）；稳定的结构事实是「`tests/` 下 22 个 `test_*.py` 测试文件 + `conftest.py`」。
+统计注意：**当前 pytest 全量实测 `170 passed, 2 subtests passed`（22 个测试文件 + `conftest.py`），后端行覆盖率 58.85% 达到 55% 门禁**。后续用例增减时，以 CI 实测全绿与 `pytest --collect-only -q` 实际收集数为准（旧《功能说明》写的「40 用例」等历史数字早已过时，切勿再引用）；稳定的结构事实是「`tests/` 下 22 个 `test_*.py` 测试文件 + `conftest.py`」。
 
 ## 3. 前端 Vitest、jsdom 与测试基建
 
@@ -241,7 +241,7 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
 
 ## 6. GitHub Actions workflow 结构测试（`tests/test_workflows.py`）
 
-`tests/test_workflows.py` 用 Python `unittest`（可被 pytest 正常收集执行）对 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 做**纯结构静态校验**，不依赖 bash、不需要推送 GitHub 就能在 Windows 本地跑。
+`tests/test_workflows.py` 用 Python `unittest`（可被 pytest 正常收集执行）对 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 做结构与行为校验：前两个测试做**纯结构静态校验**，第三个测试在临时目录用 Python 子进程原样执行 `publish` 的内嵌 Python 脚本；均不依赖 bash 或 `gh`、不需要推送 GitHub 就能在 Windows 本地跑。
 
 ### 6.1 为什么用自定义 `GitHubActionsLoader`（YAML 1.2 布尔语义）
 
@@ -270,7 +270,8 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
   - `build` job 的 `run` 必须包含：`sync_or_check_version.py --check --tag`、`tools/build_release.py`（含 `python tools/build_release.py`）、`tools/verify_package.py`、`release-dist/upload`（内部交接 staging 目录）；
   - `portable` job 的 `steps` 中必须有 `setup-python` 指定 `python-version == "3.11"`（`portable` 步骤 `with` 字典里的值因 YAML 引号是字符串），`run` 必须含 `tools/build_portable.py`、`tools/verify_portable.py`，序列化 steps 文本须含 `release-portable`；
   - `publish` 的 `download-artifact` 列表必须包含 `("release-assets", "internal-assets")` 与 `("release-portable", "upload")`；其 `run` 必须含：`sha256sum -c SHA256SUMS.txt`、`build_sha256sums_text`（重新生成公共 2 项哈希清单）、`internal-assets/acceptance-report.json` 且**不含** `internal-assets/*` 通配上传、以及 `gh release view`、`gh release create`、`--notes-file` 且**不含** `--generate-notes`、`gh release delete-asset`（白名单清理旧附件）、`--clobber`，同时 `pub_run` **不得包含** `*.whl` 或 `*.tgz`（禁止公开上传 wheel/tgz）；所有含 `gh release` 的命令步骤的 `env` 必须显式含 `GH_TOKEN`；
-  - 整个 release workflow 文本**不得出现 `"secrets."`**（不依赖 PyPI/npm 发布 token——2.0 发布渠道是 GitHub Releases 上传安装包资产，不发 PyPI/npm registry，因此用 `GITHUB_TOKEN` 即可，绝不配置 PyPI/npm 发布机密）。
+  - 整个 release workflow 文本**不得出现 `"secrets."`**（不依赖 PyPI/npm 发布 token——2.0 发布渠道是 GitHub Releases 上传安装包资产，不发 PyPI/npm registry，因此用 `GITHUB_TOKEN` 即可，绝不配置 PyPI/npm 发布机密）；
+  - 新增行为测试 `test_release_publish_inline_python_scripts_execute`：从解析后的 `release.yml` 抽出 `publish` 的两段 `python - <<'PY'` 代码块（Stage public release assets 与 Generate public release notes），在 `tempfile.TemporaryDirectory()` 中预置 `internal-assets/`（含报告与故意混入的内部 `.whl`）和 `upload/`（含便携 zip），用 `sys.executable -B -c` 子进程按原样执行（显式传 `PYTHONPATH` 指向仓库根、`RELEASE_TAG` 与 `REPO_URL`，并在每次执行 staging 片段前断言 YAML 中的 `cp internal-assets/acceptance-report.json upload/acceptance-report.json` 命令存在且按它复制报告）。测试断言公共 staging 连跑两次幂等、`upload/` 恰好 3 个公开文件、`SHA256SUMS.txt` 不含 `\r` 且 2 个按文件名排序的 SHA-256 哈希逐一与原始字节匹配、中文 `release-notes.md` 生成在 `upload/` 之外并包含正确 tag 的 CHANGELOG 链接。这一测试源于真实 CI 中 `next(p.name ...).name` 对字符串重复取 `.name` 的教训，防止内嵌脚本只做文本断言而漏掉运行时异常。
 
 ## 7. CI 工作流（`ci.yml`）三 job 详解
 

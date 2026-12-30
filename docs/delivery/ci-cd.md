@@ -830,10 +830,10 @@ done
 python -m unittest tests.test_workflows tests.test_packaging_tools -v
 ```
 
-- `tests/test_workflows.py`（2 个测试）：解析 `.github/workflows/ci.yml` 与 `release.yml`（依赖 PyYAML 的 `yaml.BaseLoader`，需已安装 `.[dev]`），断言 CI/Release 触发器、最小权限、`concurrency`、`always()`/`success()` 上传守卫、不含 `secrets.`、Release 幂等发布命令与无版本硬编码的验收自动定位命令等结构契约。
+- `tests/test_workflows.py`（3 个测试）：解析 `.github/workflows/ci.yml` 与 `release.yml`（自定义 `GitHubActionsLoader` 继承 `yaml.SafeLoader` 并使用 YAML 1.2 布尔规则，需已安装 `.[dev]`），断言 CI/Release 触发器、最小权限、`concurrency`、`always()`/`success()` 上传守卫、不含 `secrets.`、Release 幂等发布命令与无版本硬编码的验收自动定位命令等结构契约；第 3 个测试 `test_release_publish_inline_python_scripts_execute` 在临时目录用 Python 子进程原样执行 `publish` 的两段 `python - <<'PY'` 内嵌 Python（显式传 `PYTHONPATH` 指向仓库根以导入 `tools/build_release.py` 的 `build_sha256sums_text`），实测公共 staging 幂等、纯 LF 2 项 `SHA256SUMS.txt` 哈希正确、无内部 wheel 混入且 `release-notes.md` 生成在 `upload/` 之外。
 - `tests/test_packaging_tools.py`（25 个测试）：测试 `build_release` 的 staging `package.json` 工厂、SHA-256 清单生成与校验（含篡改检测、自引用拒绝）、`manifest.json` 一致性、`verify_package` 的脱敏与报告不含密码/token、相对路径解析与清理顺序，以及 `build_portable`（纯 ASCII CRLF 启动脚本、忽略 `ensurepip`/`venv` 与缓存、`._pth` 内容、中文使用说明版本插值）和 `verify_portable`（zip 定位 0/1/多候选分支、`cmd.exe /c call` 命令拼装、仅系统目录 PATH 的最小干净环境、报告脱敏与 summary 计数）等纯逻辑。内部全部使用 `tempfile` 临时目录和 `unittest.mock`（`test_cwd_restored_before_cleanup_and_report_written` 把 `run_check` mock 掉了，不会真的跑 pip/npm/起服务），自动清理临时目录。
 - 这两个文件底部都有 `if __name__ == "__main__": unittest.main()`，其中：
-  - `python tests/test_workflows.py` 可以直接这样运行成功（因为它不 import `tools` 包）；
+  - `python tests/test_workflows.py` 可以直接这样运行成功（测试模块顶层不 import `tools` 包，内嵌脚本子进程由测试显式设置 `PYTHONPATH` 指向仓库根，不依赖当前工作目录）；
   - **`python tests/test_packaging_tools.py` 直接以文件路径运行会报 `ModuleNotFoundError: No module named 'tools'`**——因为直接运行脚本时 Python 把 `sys.path[0]` 设为脚本所在的 `tests/` 目录，仓库根不在 `sys.path` 里，而 `tools` 是仓库根下的目录（无 `__init__.py`，靠命名空间包从根导入）。解决办法就是用上面的 `python -m unittest tests.test_packaging_tools`（`-m` 会把当前目录仓库根放进 `sys.path`），或者显式设置 `PYTHONPATH`（PowerShell 临时 `$env:PYTHONPATH='.'`，bash 用 `(PYTHONPATH=. python tests/test_packaging_tools.py)`）后再以文件方式运行。以上两种 `unittest` 方式都**不会**导入 `tests/conftest.py`、不会创建或修改 `tests/_test.db`（已在当前仓库实测验证 `test.db` 修改时间不变）。
 
 对比之下，`tests/test_packaging_manifest.py` 和 `tests/test_docs_and_versions.py` 用的是 `pytest.mark.parametrize` 等 pytest 特性，**必须**通过 `pytest tests/test_packaging_manifest.py` 或 `pytest tests/test_docs_and_versions.py` 运行（届时按正常 pytest 纪律运行，加载 `conftest.py` 并独占测试 DB，不与其他 pytest 并发）。

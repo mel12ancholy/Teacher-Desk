@@ -1,8 +1,13 @@
 """Structural tests for GitHub Actions workflows (Windows-friendly, no bash needed)."""
 from __future__ import annotations
 
+import hashlib
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 import yaml
@@ -146,6 +151,82 @@ class WorkflowTests(unittest.TestCase):
 
         # No PyPI / npm registry secrets referenced anywhere
         self.assertNotIn("secrets.", text)
+
+    def test_release_publish_inline_python_scripts_execute(self):
+        """Execute publish's embedded Python heredocs verbatim in a temp workspace."""
+        _, wf = load_workflow("release.yml")
+        pub_steps = wf["jobs"]["publish"]["steps"]
+        snippets: list[tuple[str, str, dict]] = []
+        for step in pub_steps:
+            run = step.get("run", "")
+            if "python - <<'PY'" not in run:
+                continue
+            match = re.search(r"python - <<'PY'\n(.*?)\nPY(?:\n|$)", run, re.S)
+            self.assertIsNotNone(match, f"Unclosed heredoc in step {step.get('name')}")
+            code = match.group(1)
+            compile(code, f"<{step['name']}>", "exec")
+            snippets.append((step["name"], code, step.get("env", {})))
+
+        self.assertEqual(len(snippets), 2, [name for name, _, _ in snippets])
+        stage_step = next(s for s in pub_steps if s.get("name", "").startswith("Stage public release assets"))
+        cp_cmd = "cp internal-assets/acceptance-report.json upload/acceptance-report.json"
+        self.assertIn(cp_cmd, stage_step["run"])
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            internal = tmp / "internal-assets"
+            upload = tmp / "upload"
+            internal.mkdir()
+            upload.mkdir()
+            report_bytes = b'{"success": true, "version": "2.0.1"}'
+            (internal / "acceptance-report.json").write_bytes(report_bytes)
+            # Simulate leftover internal files in handoff that must NOT leak to public upload/.
+            (internal / "teacher-desk-2.0.1-py3-none-any.whl").write_bytes(b"internal wheel")
+            zip_name = "teacher-desk-2.0.1-win-x64-portable.zip"
+            zip_bytes = b"verified portable zip payload"
+            (upload / zip_name).write_bytes(zip_bytes)
+
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["RELEASE_TAG"] = "v2.0.1"
+            env["REPO_URL"] = "https://github.com/mel12ancholy/Teacher-Desk"
+
+            def run_snippet(idx: int) -> None:
+                if idx == 0:
+                    # Mirror the step's bash prefix `cp internal-assets/acceptance-report.json upload/acceptance-report.json`.
+                    (upload / "acceptance-report.json").write_bytes((internal / "acceptance-report.json").read_bytes())
+                name, code, _ = snippets[idx]
+                proc = subprocess.run(
+                    [sys.executable, "-B", "-c", code],
+                    cwd=tmp,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, f"{name} failed:\n{proc.stdout}\n{proc.stderr}")
+
+            # Run staging twice to prove idempotency (existing SHA256SUMS.txt excluded from entries).
+            run_snippet(0)
+            run_snippet(0)
+            run_snippet(1)
+
+            expected_files = sorted(["SHA256SUMS.txt", "acceptance-report.json", zip_name])
+            self.assertEqual(sorted(p.name for p in upload.iterdir()), expected_files)
+            manifest_bytes = (upload / "SHA256SUMS.txt").read_bytes()
+            self.assertNotIn(b"\r", manifest_bytes)
+            expected_hashes = {
+                "acceptance-report.json": hashlib.sha256(report_bytes).hexdigest(),
+                zip_name: hashlib.sha256(zip_bytes).hexdigest(),
+            }
+            expected_text = "".join(f"{expected_hashes[n]}  {n}\n" for n in sorted(expected_hashes))
+            self.assertEqual(manifest_bytes.decode("utf-8"), expected_text)
+
+            notes_path = tmp / "release-notes.md"
+            self.assertTrue(notes_path.is_file(), "release-notes.md must be written outside upload/")
+            notes = notes_path.read_text(encoding="utf-8")
+            for token in ("Windows 绿色免安装版", zip_name, "Start Teacher Desk.bat", "blob/v2.0.1/CHANGELOG.md"):
+                self.assertIn(token, notes)
 
 
 def j_success_guard(step: dict) -> bool:

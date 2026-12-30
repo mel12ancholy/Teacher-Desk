@@ -89,7 +89,7 @@ env:
 2. **`actions/setup-python@v5`**：`python-version: ${{ matrix.python-version }}`，`cache: pip`。
    - `cache: pip` 缓存的是 pip 下载/构建的 wheel 缓存目录（按 `pyproject.toml` 等依赖文件哈希作为 key），不是缓存整个 venv；跨 matrix 的 3.10 与 3.11 因 Python 版本不同会走各自的缓存键与解释器目录。
 3. **`Install Python dependencies`**：`python -m pip install -e ".[dev]"`
-   - 以 editable 模式安装 `teacher-desk` 及 `[dev]` extras（`pytest==9.1.1`、`pytest-cov>=5,<7`、`build>=1.2,<2`、`PyYAML>=6,<7`，以及 Python < 3.11 时的 `tomli>=2`），同时拉齐 `pyproject.toml` 里所有固定版本的运行依赖。
+   - 以 editable 模式安装 `teacher-desk` 及 `[dev]` extras（`pytest==9.1.1`、`pytest-cov>=5,<7`、`build>=1.2,<2`、`setuptools>=69`、`wheel`、`PyYAML>=6,<7`，以及 Python < 3.11 时的 `tomli>=2`），同时拉齐 `pyproject.toml` 里所有固定版本的运行依赖。注意 `setuptools` 与 `wheel` 必须装进主环境：测试和 `build_release.py` 都用 `python -m build --wheel --no-isolation` 打 wheel，若只靠 `pip install -e` 的临时隔离环境，干净 runner 主环境缺 `wheel` 会直接报 `Unmet dependencies`。
 4. **`Run backend tests and coverage`**（精确命令）：
 
    ```bash
@@ -168,7 +168,7 @@ env:
      - `npm run check:versions` → `python scripts/sync_or_check_version.py --check`：校验 `pyproject.toml`、`app/__init__.py`、根及各 workspace `package.json`、`package-lock.json` 版本一致且符合 SemVer（不支持 `+build`），`CHANGELOG.md` 的 Keep a Changelog 结构合规，且若环境是 tag（`GITHUB_REF_TYPE=tag`）则 tag 名须等于 `v<版本>`（详见[版本管理与发布](./versioning-and-releases.md)）。
      - `npm run check:docs` → **`python scripts/check_doc_links.py --check-backticks`**（注意 `--check-backticks` 已内置在 `package.json` 的 `check:docs` 脚本里）：
        - 检查 `docs/` 下除 `docs/architecture/specs/`、`docs/architecture/plans/` 之外的全部 `.md` 以及根 `README.md` 的 Markdown 相对链接存在性；
-       - 检查围栏代码块之外的反引号仓库路径存在性：token 以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头即视为仓库路径，排除以 `/` 结尾（目录）、含空格/`*`/`{`/`}`/`<`/`>`/`$`/`\`/`...` 的占位写法，以及跳过前缀（`.cache/`、`.superpowers/`、`node_modules/`、`release-dist/`、`app/static/`、`apps/web/dist`、`apps/parent/dist`）；剥离 `:行号` 后缀和尾部中英文标点后再按仓库根解析存在性；
+       - 检查围栏代码块之外的反引号仓库路径存在性：token 以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头即视为仓库路径，排除以 `/` 结尾（目录）、含空格/`*`/`{`/`}`/`<`/`>`/`$`/`\`/`...` 的占位写法、跳过前缀（`.cache/`、`.superpowers/`、`node_modules/`、`release-dist/`、`app/static/`、`apps/web/dist`、`apps/parent/dist`、`tools/cpolar/`），以及运行时才生成的 `.db` SQLite 数据库文件和 `tools/cpolar` 目录本身（这些均被 gitignore 忽略，干净 checkout 不存在）；剥离 `:行号` 后缀和尾部中英文标点后再按仓库根解析存在性。注意链接提取只剥离围栏代码块、**不剥离行内反引号**，且按纯文本匹配 `](` 相邻形式，举例链接语法时请把方括号与圆括号拆开写，避免被误当真实链接；
        - 检查 21 个功能 README（20 个后端域加 `parent_portal` 目录对应的文档目录）都存在，且每个恰好 10 个二级标题（H2）、按固定顺序包含规定关键词；
        - 检查 `docs/README.md` 存在、含“定位”或“矩阵”字样、并包含全部 20 个后端领域名。
      - `npm run i18n:check` → `node scripts/i18n_check.mjs`：检查源码 AST 硬编码中文（JSX 文本/17 个用户可见属性/toast 与对话框参数）、`t(...)` 直接 `+` 拼接，并在无 `--scope` 时额外检查 `en-US` 是否含未翻译汉字或 `value === key` 占位（默认扫描 `apps/web/src`、`apps/parent/src`、`packages/ui/src`、`packages/shared/src`）。三语言键覆盖、ICU 变量/类型/tag 签名一致性与 `en-XA` parity 由 `packages/i18n/src/i18n.test.ts` 在随后的 `npm run test:coverage` 中强制校验（设计细节见 [i18n 架构](../architecture/i18n.md)）。
@@ -805,7 +805,7 @@ npm ERR! Missing: ... from lock file
        - 链接块里必须包含 `[Unreleased]: ...` 和 `[<当前版本>]: ...` 两条 label 定义。
 2. **失败在 `npm run check:docs`**（`Doc check FAILED`）：
    - `broken relative link`：相对链接指向的文件不存在。检查是否用了错误的 `../` 层级（`docs/delivery/*.md` 链到 `docs/README.md` 用 `../README.md`，链到仓库根 `README.md` 用 `../../README.md`），或者链到了已被删除/待删除的旧文档。
-   - `missing backtick repo path`：反引号里的路径以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头但磁盘上不存在。检查拼写；如果是占位路径（如 `<domain>`、`<version>`）要用 `<` `>` 或 `...` 或 `*` 等跳过字符；如果是目录引用建议以 `/` 结尾（例如写 `release-dist/` 或 `app/static/` 时带末尾斜杠，而且这两个目录本身就在脚本的跳过前缀里）。真实存在的脚本路径（例如以反引号写 `tools/build_release.py`）可以正常通过检查；唯独**运行测试或构建时才生成的文件**——例如 SQLite 测试库文件（仓库根 tests 目录下划线开头的 _test.db，它已被 git 忽略、只在本机跑过 pytest 后才存在）——不要写成带反引号的仓库路径，以免在干净 checkout 的 CI 上判为不存在；这类路径可写普通正文文字或放进围栏代码块里展示。
+   - `missing backtick repo path`：反引号里的路径以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头但磁盘上不存在。检查拼写；如果是占位路径（如 `<domain>`、`<version>`）要用 `<` `>` 或 `...` 或 `*` 等跳过字符；如果是目录引用建议以 `/` 结尾（例如写 `release-dist/` 或 `app/static/` 时带末尾斜杠，而且这两个目录本身就在脚本的跳过前缀里）。真实存在的脚本路径（例如以反引号写 `tools/build_release.py`）可以正常通过检查。运行时生成的 `.db` SQLite 文件（如 pytest 的测试库 `tests/_test.db`）与本地 `tools/cpolar/` 工具目录本身已被 gitignore 忽略，检查器对这类反引号路径直接豁免，因此即使 CI 干净 checkout 上尚未生成也不会报错；除此之外的构建/生成文件若要写入反引号，需放入跳过前缀或围栏代码块中。
    - `docs/features/<domain>/README.md: expected 10 H2 headings` 或 `missing keyword(s)`：功能 README 的 H2 数量或标题关键词被改坏，恢复规定的 10 个固定顺序 H2 关键词结构。
    - `docs/README.md` 相关错误：定位矩阵缺“定位/矩阵”字样，或漏了 20 个后端域名中的某个（注意域名前后不能紧贴字母数字下划线，正则是 `(?<![A-Za-z0-9_])domain(?![A-Za-z0-9_])`）。
 3. **失败在 `npm run i18n:check`**：`i18n_check.mjs` 报告的是源码 AST 规则（`jsx-chinese`/`attr-chinese`/`feedback-chinese`/`t-concat`）或 `en-US` 资源质量规则（含汉字未翻译、`value === key` 占位）——按它打印的 `文件:行:列 [规则]` 位置修复源码硬编码中文或英文词条。注意**缺 key、`zh-CN`/`en-US`/`en-XA` 键覆盖差异与 ICU 占位参数不一致不是 `i18n:check` 的输出**，它们由 `packages/i18n/src/i18n.test.ts` 在后面的 `npm run test:coverage`（`Frontend tests with coverage` 步骤）中报错，届时在该步骤日志里查看对应断言并补齐翻译/参数。若改了英文文案需要更新伪语言，本地先跑 `npm run i18n:extract`（如新增 key，并人工补真实翻译）和 `npm run i18n:pseudo` 再提交生成的 locale 文件（详见[开发环境指南](./development.md)与 [i18n 架构](../architecture/i18n.md)）。

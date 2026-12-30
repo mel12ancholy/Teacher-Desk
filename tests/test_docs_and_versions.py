@@ -150,6 +150,24 @@ def test_markdown_links_and_backtick_repo_paths_exist():
     assert check_doc_links.check_doc_links(ROOT, check_backticks=True) == []
 
 
+def test_backtick_checker_skips_gitignored_runtime_files_but_keeps_real_sources():
+    sample = (
+        "测试库 `tests/_test.db`、内网工具 `tools/cpolar/cpolar.exe` 与目录 `tools/cpolar` 不在仓库中，"
+        "而真实脚本 `tools/build_release.py` 仍必须被检查。"
+    )
+    found = [token for _, token in check_doc_links.extract_backtick_paths(sample)]
+    assert found == ["tools/build_release.py"]
+
+
+def test_conventions_doc_does_not_embed_contiguous_placeholder_link_in_inline_code():
+    text = (ROOT / "docs" / "architecture" / "directory-conventions.md").read_text(encoding="utf-8")
+    targets = [target for _, target in check_doc_links.extract_relative_links(text)]
+    assert "..." not in targets
+    # Non-fenced link targets on line 125 must not rely on Windows trailing-dot stripping.
+    for _, target in check_doc_links.extract_relative_links(text):
+        assert target.rstrip(".") != "" or target == "." or target == ".."
+
+
 def test_docs_index_covers_20_domains_and_location_matrix():
     index_text = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
     assert "定位矩阵" in index_text

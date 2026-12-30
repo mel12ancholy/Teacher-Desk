@@ -141,6 +141,12 @@ def test_pyproject_dependencies_match_runtime_lock_and_dev_extra():
     assert "pytest-cov>=5,<7" in dev
     assert "build>=1.2,<2" in dev
     assert "pyyaml>=6,<7" in dev
+    # `python -m build --wheel --no-isolation` is used by tests and build_release.py,
+    # so every [build-system].requires package must also be installed by dev extras.
+    for req in data["build-system"]["requires"]:
+        req_name = re.split(r"[<>=!~;\[]", req)[0].strip().lower()
+        dev_names = [re.split(r"[<>=!~;\[]", d)[0] for d in dev]
+        assert req_name in dev_names, f"build-system req {req_name} missing from dev extra for --no-isolation"
     assert any(
         re.sub(r"\s+", "", d).lower() == "tomli>=2;python_version<'3.11'"
         for d in raw_dev

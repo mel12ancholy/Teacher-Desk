@@ -79,7 +79,7 @@ Python 依赖以 `pyproject.toml` 为准，并同步锁定于 `requirements.txt`
 | 表单解析 | `python-multipart` | `==0.0.6` | OAuth2 密码模式登录表单与文件上传 |
 | Excel | `openpyxl` | `==3.1.5` | 后端 Excel 模板/导入导出支持 |
 | HTTP 客户端 | `httpx` | `==0.26.0` | httpx 0.28 移除 `app=` 参数，与 starlette 0.35 `TestClient` 不兼容；同时用于必应壁纸接口 |
-| 测试与构建（dev） | `pytest` / `pytest-cov` / `build` / `PyYAML` / `tomli` | `pytest==9.1.1`；`pytest-cov>=5,<7`；`build>=1.2,<2`；`PyYAML>=6,<7`；`tomli>=2; python_version < '3.11'` | 回归测试、覆盖率、wheel 构建、workflow 结构测试（PyYAML `BaseLoader`） |
+| 测试与构建（dev） | `pytest` / `pytest-cov` / `build` / `setuptools` / `wheel` / `PyYAML` / `tomli` | `pytest==9.1.1`；`pytest-cov>=5,<7`；`build>=1.2,<2`；`setuptools>=69`；`wheel`；`PyYAML>=6,<7`；`tomli>=2; python_version < '3.11'` | 回归测试、覆盖率、wheel 无隔离构建（主环境需齐 `setuptools`/`wheel`）、workflow 结构测试（PyYAML 自定义 YAML 1.2 风格 `GitHubActionsLoader`） |
 
 ### 3.2 前端与共享包
 

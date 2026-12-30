@@ -56,7 +56,7 @@ KNOWN_PATH_PREFIXES = (
 )
 BACKTICK_SKIP_PREFIXES = (
     ".cache/", ".superpowers/", "node_modules/", "release-dist/", "app/static/",
-    "apps/web/dist", "apps/parent/dist",
+    "apps/web/dist", "apps/parent/dist", "tools/cpolar/",
 )
 
 
@@ -124,6 +124,10 @@ def _looks_like_repo_path(token: str) -> bool:
     t2 = re.sub(r":\d+(?:-\d+)?$", "", t)
     # Exclude file paths mentioned with trailing punctuation inside backticks
     t2 = t2.rstrip("，。；、,;")
+    # Runtime-generated SQLite databases (.db) and local cpolar tool dir are gitignored
+    # artifacts that do not exist on a clean checkout.
+    if t2.endswith(".db") or t2 == "tools/cpolar":
+        return False
     # Strip pure extension or trailing glob-like tokens
     return bool(t2) and not t2.endswith("/")
 

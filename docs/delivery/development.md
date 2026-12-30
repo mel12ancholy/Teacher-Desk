@@ -103,7 +103,7 @@ python -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/s
 两种方式的区别：
 
 - `python -m pip install -e ".[dev]"`（**推荐**）：按 `pyproject.toml` 安装项目为 editable 包（注册 `teacher-desk` 命令行入口指向 `app.cli:main`），并安装 **dev extras**。
-- `pip install -r requirements.txt`：只装运行依赖 + `pytest==9.1.1`，**不包含** dev extras 中的 `pytest-cov`（跑 `--cov` 覆盖率必需）、`build`（`python -m build` 打 wheel 必需）、`PyYAML`（解析 GitHub Actions workflow 的测试必需）以及 Python 3.10 下的 `tomli`。因此用 `requirements.txt` 装完后若要跑完整门禁或打包，仍需补装 `pip install -e ".[dev]"`。
+- `pip install -r requirements.txt`：只装运行依赖 + `pytest==9.1.1`，**不包含** dev extras 中的 `pytest-cov`（跑 `--cov` 覆盖率必需）、`build`（`python -m build` 打 wheel 必需）、`setuptools` 与 `wheel`（`python -m build --wheel --no-isolation` 主环境构建依赖必需，干净 CI runner 不会预装 `wheel`）、`PyYAML`（解析 GitHub Actions workflow 的测试必需）以及 Python 3.10 下的 `tomli`。因此用 `requirements.txt` 装完后若要跑完整门禁或打包，仍需补装 `pip install -e ".[dev]"`。
 
 ### 3.3 固定依赖版本表与锁定原因
 
@@ -515,7 +515,7 @@ npm.cmd run test -- --no-file-parallelism
 **8. `npm run check:docs` 报 `broken relative link` 或 `missing backtick repo path`？**
 
 - 相对链接按该 `.md` 文件所在目录解析（例如 `docs/delivery/` 下链到架构文档写 `../architecture/overview.md`，链到根 README 写 `../../README.md`）。`npm run check:docs` 当前对应 `python scripts/check_doc_links.py --check-backticks`，因此相对链接和反引号仓库路径会一起检查；`--check-backticks` 是 `scripts/check_doc_links.py` 的可选参数（不带它直接运行脚本时只查链接、README 结构与索引）。
-- 旧版前端目录下的文件与已删除的旧文档不能再作为链接目标；代码路径若在反引号中写出（以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头且不含 `<...>`、`...`、`*`、空格、反斜杠等，且不以 `/` 结尾），`--check-backticks` 会要求它在磁盘上真实存在。运行时生成的文件或产物路径（如 `app/static/` 下内容、`release-dist/` 下文件）要么放在跳过前缀内/以 `/` 结尾，要么放在围栏代码块中展示（脚本会剥离围栏代码块）。
+- 旧版前端目录下的文件与已删除的旧文档不能再作为链接目标；代码路径若在反引号中写出（以 `app/`、`apps/`、`packages/`、`scripts/`、`tools/`、`tests/`、`docs/` 开头且不含 `<...>`、`...`、`*`、空格、反斜杠等，且不以 `/` 结尾），`--check-backticks` 会要求它在磁盘上真实存在。运行时生成的 `.db` SQLite 文件（如 `tests/_test.db`）、`tools/cpolar/` 与 `tools/cpolar` 本地工具目录本身已被检查器豁免；其它运行时生成的产物路径（如 `app/static/` 下内容、`release-dist/` 下文件）要么放在跳过前缀内/以 `/` 结尾，要么放在围栏代码块中展示（链接与反引号提取只剥离围栏代码块，不剥离行内反引号）。
 - 历史设计快照 `docs/architecture/specs/` 与 `docs/architecture/plans/` 下的文档不参与链接检查（也不会被 `collect_checked_markdown_files` 扫描），根 `CHANGELOG.md` 不在该脚本的扫描文件列表内。
 
 **9. `npm ci` 报 lock 文件不同步（`EUSAGE` / `Missing: ... from lock file`）？**

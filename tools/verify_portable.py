@@ -73,15 +73,16 @@ def public_launcher_cmd(bat_path: Path, port: int) -> list[str]:
 
 def minimal_clean_env(work_dir: Path, no_browser: bool = True) -> dict[str, str]:
     """Windows-only environment with PATH limited to System32 (no Python/Node/venv)."""
-    system_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
-    system32 = os.path.join(system_root, "System32")
+    system_root = (os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows").rstrip("\\")
+    # Always use Windows backslash and ';' PATH separator regardless of the host OS running unit tests.
+    system32 = f"{system_root}\\System32"
     env = {
         "SystemRoot": system_root,
         "WINDIR": system_root,
         "SystemDrive": os.environ.get("SystemDrive", "C:"),
-        "PATH": system32 + os.pathsep + system_root,
+        "PATH": f"{system32};{system_root}",
         "PATHEXT": ".COM;.EXE;.BAT;.CMD",
-        "COMSPEC": os.path.join(system32, "cmd.exe"),
+        "COMSPEC": f"{system32}\\cmd.exe",
         "TEMP": str(work_dir),
         "TMP": str(work_dir),
         "PYTHONIOENCODING": "utf-8",

@@ -471,7 +471,8 @@ class PortableVerifyHelpersTests(unittest.TestCase):
         self.assertNotIn("VIRTUAL_ENV", env)
         self.assertEqual(env["TEACHER_DESK_NO_BROWSER"], "1")
         self.assertNotIn(".venv", env["PATH"].lower())
-        parts = env["PATH"].split(os.pathsep)
+        parts = env["PATH"].split(";")
+        self.assertEqual(len(parts), 2, parts)
         self.assertTrue(all("system32" in p.lower() or p.lower().endswith(("windows", "windows\\")) for p in parts), parts)
 
     def test_render_report_json_redacts_passwords_tokens_and_secrets(self):

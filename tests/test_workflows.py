@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import unittest
 
 import yaml
@@ -10,10 +11,24 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+class GitHubActionsLoader(yaml.SafeLoader):
+    """YAML 1.2-ish loader: `on` stays a key string, true/false become real booleans."""
+
+
+GitHubActionsLoader.yaml_implicit_resolvers = {
+    ch: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:bool"]
+    for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+GitHubActionsLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool",
+    re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+    list("tTfF"),
+)
+
+
 def load_workflow(name: str) -> tuple[str, dict]:
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    # BaseLoader keeps `on:` as the string key "on" rather than boolean True.
-    return text, yaml.load(text, Loader=yaml.BaseLoader)
+    return text, yaml.load(text, Loader=GitHubActionsLoader)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -26,6 +41,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", wf["on"])
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertIn("concurrency", wf)
+        # GitHub Actions schema requires a real boolean here; quoted 'true' fails workflow validation.
+        self.assertIs(wf["concurrency"]["cancel-in-progress"], True)
         self.assertEqual(wf["env"]["PYTHONUTF8"], "1")
 
         jobs = wf["jobs"]
@@ -66,7 +83,7 @@ class WorkflowTests(unittest.TestCase):
         text, wf = load_workflow("release.yml")
         self.assertIn("tags", wf["on"]["push"])
         self.assertEqual(wf["on"]["push"]["tags"], ["v*"])
-        self.assertTrue(wf["on"]["workflow_dispatch"]["inputs"]["tag"]["required"])
+        self.assertIs(wf["on"]["workflow_dispatch"]["inputs"]["tag"]["required"], True)
         self.assertEqual(wf["permissions"], {"contents": "read"})
 
         jobs = wf["jobs"]

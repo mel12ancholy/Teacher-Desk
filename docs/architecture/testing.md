@@ -273,7 +273,7 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
 
 ## 7. CI 工作流（`ci.yml`）三 job 详解
 
-触发条件：推送到 `main` 分支、任意 Pull Request、手动 `workflow_dispatch`。并发组 `ci-${{ github.ref }}` 且 `cancel-in-progress: 'true'`（同分支新 push 自动取消旧的进行中运行）。全局环境 `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'`，顶层权限 `contents: read`。
+触发条件：推送到 `main` 分支、任意 Pull Request、手动 `workflow_dispatch`。并发组 `ci-${{ github.ref }}` 且 `cancel-in-progress: true`（注意此处必须是不加引号的 YAML 布尔值，加引号会被 GitHub Actions schema 判为字符串而拒绝加载整个 workflow；同分支新 push 自动取消旧的进行中运行）。全局环境 `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'`，顶层权限 `contents: read`。
 
 | Job | 运行环境与矩阵 | 主要步骤 | 上传产物（`actions/upload-artifact@v4`） |
 |---|---|---|---|

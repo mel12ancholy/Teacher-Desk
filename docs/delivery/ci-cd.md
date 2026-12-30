@@ -22,7 +22,7 @@
 | jobs 及依赖 | `backend` 与 `frontend` 并行；`package` `needs: [backend, frontend]` | `build` 先跑；`publish` `needs: build` |
 | 顶层 `permissions` | `{ contents: read }` | `{ contents: read }` |
 | job 级 `permissions` | 无 job 级覆盖（三个 job 都继承顶层 `contents: read`） | `build` 显式 `{ contents: read }`；`publish` 为 `{ contents: write }`（**全仓两个 workflow 中唯一出现 `contents: write` 的位置**） |
-| `concurrency` | 有：`group: ci-${{ github.ref }}`，`cancel-in-progress: 'true'` | **无** `concurrency` 配置（不自动取消同 ref 正在跑的 Release） |
+| `concurrency` | 有：`group: ci-${{ github.ref }}`，`cancel-in-progress: true` | **无** `concurrency` 配置（不自动取消同 ref 正在跑的 Release） |
 | 全局 `env` | `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'` | `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'`（相同） |
 | 是否引用 `secrets.` | 否（`tests/test_workflows.py` 断言每个 step 序列化后不含 `secrets.`） | 否（`tests/test_workflows.py` 断言整个 `release.yml` 文本不含 `secrets.`） |
 | 发布渠道 | 只上传 Actions artifacts（测试报告、覆盖率、验收报告、构建产物快照） | 上传中间 artifact `release-assets`，再由 `publish` 发布到 **GitHub Releases**（正式对外下载页） |
@@ -52,7 +52,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: 'true'
+  cancel-in-progress: true
 
 env:
   PYTHONUTF8: '1'
@@ -68,7 +68,7 @@ env:
 - **顶层 `permissions: { contents: read }`**：所有 job 默认 `GITHUB_TOKEN` 只读仓库内容，不能推代码、不能写 Release、不能改 issue/PR。`pull_request` 下 fork PR 会进一步被平台强制只读，这里与平台默认安全策略一致（见第 6 节）。
 - **`concurrency` 组与自动取消**
   - `group: ci-${{ github.ref }}`：`github.ref` 在 `main` push 时是 `refs/heads/main`，在 PR 中是 `refs/pull/<PR号>/merge`，在手动触发所选分支时是 `refs/heads/<分支名>`。
-  - 同一 `ref` 下新触发一次 run 时，旧的正在排队或进行中的同组 run 会被**自动取消**（`cancel-in-progress: 'true'`）——例如开发者在 PR 上连续 push 两次 commit，第一次还没跑完的 CI 会被第二次取代，避免浪费 runner 时间或让过期 commit 的绿灯误导人。不同 PR、不同分支之间 `group` 不同，互不取消。
+  - 同一 `ref` 下新触发一次 run 时，旧的正在排队或进行中的同组 run 会被**自动取消**（`cancel-in-progress: true`）——例如开发者在 PR 上连续 push 两次 commit，第一次还没跑完的 CI 会被第二次取代，避免浪费 runner 时间或让过期 commit 的绿灯误导人。不同 PR、不同分支之间 `group` 不同，互不取消。
   - Release 刻意**不设** `concurrency`：发版任务不应因为推送了另一个 tag 而互相打断上传 Release 资产。
 - **全局 `env`**
   - `PYTHONUTF8: '1'`：开启 Python UTF-8 模式，使文件读写、标准输入输出与编码检测默认使用 UTF-8，避免跨平台/子进程输出中文时出现 GBK 或 locale 编码问题。

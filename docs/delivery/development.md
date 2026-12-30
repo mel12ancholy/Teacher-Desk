@@ -54,7 +54,7 @@ cd DD-CLASS-main
 | `packages/ui/` | `@teacher-desk/ui`：Tailwind CSS v4 + 最少 Radix 的共享组件库与反馈/图表封装 |
 | `packages/i18n/` | `@teacher-desk/i18n`：i18next + ICU 初始化、Intl 格式化、`locales` 多语言 JSON（`zh-CN` / `en-US` / `en-XA`） |
 | `scripts/` | `dev.py` 三进程编排、i18n 提取/检查/伪语言脚本、文档链接与版本门禁脚本 |
-| `tools/` | `build_release.py` 打包、`verify_package.py` 独立黑盒验收、`smoke_full_api.py` 运行态 API 冒烟 |
+| `tools/` | `build_release.py` 内部打包、`verify_package.py` wheel/npm 独立黑盒验收、`build_portable.py` Windows 绿色免安装 zip 构建、`verify_portable.py` 便携 zip 独立黑盒验收、`smoke_full_api.py` 运行态 API 冒烟 |
 | `tests/` | pytest 后端/打包/文档/工作流测试；Vitest 共享测试环境初始化脚本 `setup.tsx` 放在 `tests` 下的 `frontend` 子目录中（由 `vitest.config.ts` 的 `setupFiles` 配置引用） |
 | `docs/` | 架构、20+1 个领域功能文档（如 `docs/features/auth/README.md`）与本交付文档 |
 

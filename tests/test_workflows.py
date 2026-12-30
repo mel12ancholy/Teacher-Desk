@@ -87,9 +87,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(wf["permissions"], {"contents": "read"})
 
         jobs = wf["jobs"]
-        self.assertEqual(set(jobs), {"build", "publish"})
+        self.assertEqual(set(jobs), {"build", "portable", "publish"})
+        self.assertEqual(jobs["build"]["runs-on"], "ubuntu-latest")
         self.assertEqual(jobs["build"]["permissions"], {"contents": "read"})
-        self.assertEqual(jobs["publish"]["needs"], "build")
+        self.assertEqual(jobs["portable"]["runs-on"], "windows-latest")
+        self.assertEqual(jobs["portable"]["needs"], "build")
+        self.assertEqual(jobs["portable"]["permissions"], {"contents": "read"})
+        self.assertEqual(jobs["publish"]["needs"], ["build", "portable"])
         self.assertEqual(jobs["publish"]["permissions"], {"contents": "write"})
 
         # contents: write must appear ONLY in publish job, not at top-level or build job.
@@ -101,14 +105,41 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("tools/build_release.py", build_run)
         self.assertIn("tools/verify_package.py", build_run)
         self.assertIn("release-dist/upload", build_run)
+        # Linux build job keeps internal wheel/tgz acceptance untouched (CI artifact handoff only).
+        self.assertIn("python tools/build_release.py", build_run)
+
+        portable_steps = jobs["portable"]["steps"]
+        portable_run = "\n".join(s.get("run", "") for s in portable_steps)
+        self.assertTrue(
+            any(s.get("with", {}).get("python-version") == "3.11" for s in portable_steps),
+            "portable runtime build must pin Python 3.11",
+        )
+        self.assertIn("tools/build_portable.py", portable_run)
+        self.assertIn("tools/verify_portable.py", portable_run)
+        self.assertIn("release-portable", json_without_none(portable_steps))
 
         pub_steps = jobs["publish"]["steps"]
         pub_run = "\n".join(s.get("run", "") for s in pub_steps)
+        downloads = [
+            (s.get("with", {}).get("name"), s.get("with", {}).get("path"))
+            for s in pub_steps if s.get("uses", "").startswith("actions/download-artifact")
+        ]
+        self.assertIn(("release-assets", "internal-assets"), downloads)
+        self.assertIn(("release-portable", "upload"), downloads)
+
         self.assertIn("sha256sum -c SHA256SUMS.txt", pub_run)
+        self.assertIn("build_sha256sums_text", pub_run)
+        self.assertIn("internal-assets/acceptance-report.json", pub_run)
+        self.assertNotIn("internal-assets/*", pub_run)
         self.assertIn("gh release view", pub_run)
         self.assertIn("gh release create", pub_run)
-        self.assertIn("--generate-notes", pub_run)
+        self.assertIn("--notes-file", pub_run)
+        self.assertNotIn("--generate-notes", pub_run)
+        self.assertIn("gh release delete-asset", pub_run)
         self.assertIn("--clobber", pub_run)
+        # Public GitHub Release must never receive wheel/tgz/internal acceptance zip uploads.
+        self.assertNotIn("*.whl", pub_run)
+        self.assertNotIn("*.tgz", pub_run)
         for s in pub_steps:
             if "gh release" in s.get("run", ""):
                 self.assertIn("GH_TOKEN", s.get("env", {}))

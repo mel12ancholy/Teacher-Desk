@@ -1,6 +1,6 @@
 # 打包产物、黑盒验收与独立前端服务器
 
-本文说明 Teacher Desk 2.0 的三类发布产物（Python wheel、两个独立 npm `.tgz`、验收 zip）、`tools/build_release.py` 的精确构建流程与目录布局、`manifest.json` 与两层 `SHA256SUMS.txt` 的哈希作用域、独立前端静态/反代服务器 `bin/serve.mjs` 的行为契约，以及 `tools/verify_package.py`（zip 内名为 `verify.py`）的 7 步黑盒验收、JSON 报告、脱敏、清理与排错方法。
+本文说明 Teacher Desk 2.0 的构建产物与验收体系：内部三类打包产物（Python wheel、两个独立 npm `.tgz`、自包含验收 zip）与面向普通用户的 **Windows 绿色免安装便携 zip**，`tools/build_release.py` 与 `tools/build_portable.py` 的构建流程、`manifest.json` 与各层 `SHA256SUMS.txt` 的哈希作用域、独立前端静态/反代服务器 `bin/serve.mjs` 的行为契约、`tools/verify_package.py`（zip 内名为 `verify.py`）的 7 步黑盒验收，以及 Windows 便携包专用验收器 `tools/verify_portable.py` 的 6 步验收与 GitHub Release 公开 3 附件边界。
 
 相关文档：
 
@@ -12,14 +12,17 @@
 
 ---
 
-## 1. 三类产物定位与内容
+## 1. 产物定位与内容
 
-| 产物 | 文件名（版本以当前 `2.0.0` 为例） | 包内标识 / 入口 | 前端 base | 运行环境要求 | 适用场景 |
+`tools/build_release.py` 产出的 wheel、两个 `.tgz` 与验收 zip 属于**内部构建、黑盒验收与跨 job 交接产物**（同时供 wheel 服务器部署自行取用）；`tools/build_portable.py` 产出的 Windows 绿色免安装 zip 则是面向普通用户的开箱即用安装包。GitHub Release 公开页自 `2.0.1` 起只展示 3 个附件（便携 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`），不再公开 `.whl`、`.tgz`、内部验收 zip 与 `manifest.json`。
+
+| 产物 | 文件名（版本以当前 `2.0.1` 为例） | 包内标识 / 入口 | 前端 base | 运行环境要求 | 适用场景 |
 | --- | --- | --- | --- | --- | --- |
-| Python wheel | `teacher_desk-2.0.0-py3-none-any.whl` | distribution 名 `teacher-desk`；console script `teacher-desk`（`app.cli:main`，入口声明在 `pyproject.toml`） | 教师端 `/`，家长端 `/parent/`（内嵌在 `app/static/` 下） | Python >= 3.10、pip 安装后端依赖；**不需要 Node** | 单端口一体化部署：一个进程同时托管 `/api`、教师端 SPA 与家长端 `/parent/` SPA，内嵌 Alembic 迁移，启动即用 |
-| 教师端 npm 包 | `teacher-desk-web-2.0.0.tgz` | npm 包名 `@teacher-desk/web`；bin 名 `teacher-desk-web`（指向包内 `bin/serve.mjs`） | **根路径 `/`** | Node.js >= 20.19（`engines.node`）与 npm；后端 API 单独运行 | 独立静态托管 + 反代 `/api`、`/health`（如前后端分进程、Nginx 反代 Node 静态服务等） |
-| 家长端 npm 包 | `teacher-desk-parent-2.0.0.tgz` | npm 包名 `@teacher-desk/parent`；bin 名 `teacher-desk-parent`（指向包内 `bin/serve.mjs`） | **根路径 `/`** | Node.js >= 20.19 与 npm；后端 API 单独运行 | 独立托管家长端前端，访问路径为 `/`、`/login`、`/scores` 等根级路由 |
-| 验收 zip（黑盒交付包） | `teacher-desk-2.0.0-acceptance.zip` | 内含上述 **1 个 whl + 2 个 tgz**、`verify.py`、文档与哈希清单 | 同时包含两种形态的产物 | 验收机需 Python 3.10+、Node >= 20.19、npm；若启用 `.tgz` 检查还需能安装（见第 8 节离线说明） | 在不依赖源码 checkout 的目标机器上做可重复的黑盒交付验收，或作为对外 Release 主附件 |
+| Windows 绿色免安装便携 zip（对外主交付） | `teacher-desk-2.0.1-win-x64-portable.zip`（由 `tools/build_portable.py` 生成） | 顶层 `TeacherDesk/`：`runtime/` 内置 Python 3.11 与依赖、`Start Teacher Desk.bat`、`使用说明.txt`；首次运行生成 `data/` | 教师端 `/`，家长端 `/parent/`（内嵌单端口托管） | Windows 10/11 64 位；**不需要 Python、Node.js 或外部数据库服务** | **普通用户本机/局域网解压即用**：双击 `.bat` 自动建 SQLite 库并启动，详见第 9 节 |
+| Python wheel | `teacher_desk-2.0.1-py3-none-any.whl` | distribution 名 `teacher-desk`；console script `teacher-desk`（`app.cli:main`，入口声明在 `pyproject.toml`） | 教师端 `/`，家长端 `/parent/`（内嵌在 `app/static/` 下） | Python >= 3.10、pip 安装后端依赖；**不需要 Node** | 单端口一体化部署：一个进程同时托管 `/api`、教师端 SPA 与家长端 `/parent/` SPA，内嵌 Alembic 迁移，启动即用 |
+| 教师端 npm 包 | `teacher-desk-web-2.0.1.tgz` | npm 包名 `@teacher-desk/web`；bin 名 `teacher-desk-web`（指向包内 `bin/serve.mjs`） | **根路径 `/`** | Node.js >= 20.19（`engines.node`）与 npm；后端 API 单独运行 | 独立静态托管 + 反代 `/api`、`/health`（如前后端分进程、Nginx 反代 Node 静态服务等） |
+| 家长端 npm 包 | `teacher-desk-parent-2.0.1.tgz` | npm 包名 `@teacher-desk/parent`；bin 名 `teacher-desk-parent`（指向包内 `bin/serve.mjs`） | **根路径 `/`** | Node.js >= 20.19 与 npm；后端 API 单独运行 | 独立托管家长端前端，访问路径为 `/`、`/login`、`/scores` 等根级路由 |
+| 验收 zip（内部黑盒交付/验收包） | `teacher-desk-2.0.1-acceptance.zip` | 内含上述 **1 个 whl + 2 个 tgz**、`verify.py`、文档与哈希清单 | 同时包含两种形态的产物 | 验收机需 Python 3.10+、Node >= 20.19、npm；若启用 `.tgz` 检查还需能安装（见第 8 节离线说明） | 在不依赖源码 checkout 的目标机器上做可重复的黑盒交付验收；`2.0.1` 起仅作内部构建/交接产物（保存在内部 Actions artifact `release-assets` 中），**不再作为对外 Release 附件** |
 
 ### 1.1 为什么两个 `.tgz` 都用根路径 `/` 构建
 
@@ -176,7 +179,7 @@ npm run build:package
      4. `manifest` 序列化为 `json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"`（UTF-8），写回 `zip_entries["manifest.json"]`。
      5. 调用 `build_sha256sums_text(zip_entries)` 生成内部 `SHA256SUMS.txt`：对 `zip_entries` 的键排序（此时已包含 `manifest.json`），跳过键名恰好等于 `SHA256SUMS.txt` 的条目，每行格式 `<64位小写hex>  <相对路径>`（哈希与路径之间为**两个空格**，与 GNU `sha256sum` 默认文本模式兼容），末尾带换行。因此 **zip 内部 `SHA256SUMS.txt` 包含 `manifest.json` 的哈希，只排除它自己**。
      6. `zip_entries[SHA256_FILENAME] = ...` 加入 `SHA256SUMS.txt`。
-   - 写 zip：先写到 `staging_parent/teacher-desk-<version>-acceptance.zip`（`zipfile.ZipFile(..., "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)`，按文件名排序写入，确保条目顺序确定性），再 `shutil.copy2` 复制到 `release-dist/<zip_name>`。因为 `build_time_utc` 参与 `manifest.json` 且 zip 内文件时间戳/压缩流随生成时刻变化，**两次构建的 zip 及其内部哈希清单内容不会逐字节相同**（见第 9 节与发布文档关于重跑的解释）。
+   - 写 zip：先写到 `staging_parent/teacher-desk-<version>-acceptance.zip`（`zipfile.ZipFile(..., "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)`，按文件名排序写入，确保条目顺序确定性），再 `shutil.copy2` 复制到 `release-dist/<zip_name>`。因为 `build_time_utc` 参与 `manifest.json` 且 zip 内文件时间戳/压缩流随生成时刻变化，**两次构建的 zip 及其内部哈希清单内容不会逐字节相同**（见[版本管理与发布](./versioning-and-releases.md) 9.3 节关于重跑的解释）。
 9. **解压本地直验目录 `release-dist/acceptance/`**
    - 直接用 `zipfile.ZipFile(zip_path).extractall(release_dir / "acceptance")` 把验收 zip 解压到 `release-dist/acceptance/`（这是**解压后的验收目录**，结构与 zip 内部完全一致，自带 `verify.py`）。
 10. **生成顶层 `manifest.json` 与顶层 `SHA256SUMS.txt`**
@@ -201,16 +204,16 @@ npm run build:package
 
 ```text
 release-dist/
-├── teacher_desk-2.0.0-py3-none-any.whl       # 平铺 wheel（供 Release 直接上传）
-├── teacher-desk-web-2.0.0.tgz                # 平铺教师端 tgz（供 Release 直接上传）
-├── teacher-desk-parent-2.0.0.tgz             # 平铺家长端 tgz（供 Release 直接上传）
-├── teacher-desk-2.0.0-acceptance.zip         # 黑盒验收 zip（供 Release 直接上传）
+├── teacher_desk-2.0.1-py3-none-any.whl       # 平铺 wheel（内部构建与验收产物，不直接公开上传）
+├── teacher-desk-web-2.0.1.tgz                # 平铺教师端 tgz（内部构建与验收产物）
+├── teacher-desk-parent-2.0.1.tgz             # 平铺家长端 tgz（内部构建与验收产物）
+├── teacher-desk-2.0.1-acceptance.zip         # 内部黑盒验收 zip（进入内部交接 artifact release-assets）
 ├── manifest.json                             # 与 zip 内 manifest.json 字节相同（描述 zip 内文件）
 ├── SHA256SUMS.txt                            # 顶层哈希清单：仅 5 个文件（见 4.2）
 ├── README.md                                 # 仓库根 README 的副本（不被顶层 SHA256SUMS 哈希）
 ├── packages/                                 # 注意：这里只有 2 个 tgz，没有 whl！
-│   ├── teacher-desk-web-2.0.0.tgz
-│   └── teacher-desk-parent-2.0.0.tgz
+│   ├── teacher-desk-web-2.0.1.tgz
+│   └── teacher-desk-parent-2.0.1.tgz
 └── acceptance/                               # 验收 zip 的完整解压副本（标准 bundle 结构）
     ├── packages/                             # 1 whl + 2 tgz（共 3 个包）
     │   ├── teacher_desk-2.0.0-py3-none-any.whl
@@ -235,7 +238,8 @@ release-dist/
 
 | 清单位置 | 文件类型 | 被哈希 / 被列出的条目 | 明确排除的条目 | 为什么这样设计 |
 | --- | --- | --- | --- | --- |
-| 顶层 `release-dist/SHA256SUMS.txt` | GNU `sha256sum` 文本 | 5 个：`manifest.json`、`teacher-desk-<v>-acceptance.zip`、`<wheel>.whl`、`<web>.tgz`、`<parent>.tgz` | `SHA256SUMS.txt` 自身、`README.md`、`packages/` 与 `acceptance/` 目录、后生成的 `acceptance-report.json` | 顶层清单给最终下载/Release 用户校验 4 个交付包和 `manifest.json`；`README.md` 只是辅助说明，不入哈希 |
+| 本地/内部顶层 `release-dist/SHA256SUMS.txt`（进入内部 artifact `release-assets`） | GNU `sha256sum` 文本 | 5 个：`manifest.json`、`teacher-desk-<v>-acceptance.zip`、`<wheel>.whl`、`<web>.tgz`、`<parent>.tgz` | `SHA256SUMS.txt` 自身、`README.md`、`packages/` 与 `acceptance/` 目录、后生成的 `acceptance-report.json` | 供内部构建自检、staging `sha256sum -c` 与下载 `release-assets` 后审计内部 5 个文件；`README.md` 与后生成的报告不入哈希 |
+| **GitHub Release 公开页面的 `SHA256SUMS.txt`**（由 `publish` 重新生成，与本地同名文件不同！） | GNU `sha256sum` 文本 | **2 个**：`teacher-desk-<v>-win-x64-portable.zip` 与 `acceptance-report.json` | `SHA256SUMS.txt` 自身（以及所有未公开的内部 whl/tgz/验收 zip/manifest） | `2.0.1` 起公开 Release 只有便携 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json` 3 个附件，公共清单覆盖除自身外的另外 2 个公开文件 |
 | 顶层 `release-dist/manifest.json`（== zip 内 `manifest.json`） | JSON（`version`、`git_sha`、`build_time_utc`、`files`） | `files` 数组：`{path, sha256, size}`，按 `path` 字典序排列，覆盖 **zip 内 payload 文件**（`packages/` 下 3 个包、`verify.py`、`README.md`、`README-ACCEPTANCE.md`、全部 `docs/...`） | `manifest.json` 自身、`SHA256SUMS.txt`、`release-dist/` 平铺副本 | 它本质是**验收 bundle（zip）内部的文件清单**，提供每个文件的字节数和 SHA-256 双校验，不是平铺 `release-dist/` 目录的清单 |
 | zip 内 / `release-dist/acceptance/` 的 `SHA256SUMS.txt` | GNU `sha256sum` 文本 | zip 内除 `SHA256SUMS.txt` 以外的**全部文件**（包含 `manifest.json`、3 个包、`verify.py`、两个 README、`docs/...`） | 仅 `SHA256SUMS.txt` 自身 | 用于解压后 `sha256sum -c` 或 `verify_package.py` 一键核对 bundle 内所有文件（含 `manifest.json` 防篡改） |
 
@@ -354,7 +358,19 @@ Write-Host "All checksums verified OK."
 
 ### 5.4 GitHub Release 下载后平铺文件校验
 
-`release.yml` 上传到 GitHub Release 附件区的恰好是 7 个平铺文件（4 个包 + `SHA256SUMS.txt` + `manifest.json` + `acceptance-report.json`）。下载者把这 7 个文件放在**同一个空目录**中，即可直接运行 `sha256sum -c SHA256SUMS.txt`（或上面的 PowerShell 脚本），无需解压验收 zip 就能确认下载的 wheel、两个 tgz 和 zip 完整无损。
+`release.yml` 上传到 GitHub Release 附件区的恰好是 **3 个平铺文件**（Windows 绿色免安装 zip `teacher-desk-<v>-win-x64-portable.zip`、公共 `SHA256SUMS.txt`、`acceptance-report.json`）。
+
+- **完整校验（推荐审计/管理员做）**：把这 3 个文件放在**同一个空目录**中，运行 `sha256sum -c SHA256SUMS.txt`（或上面的 PowerShell 脚本，它按行解析 `<hex>  <文件名>` 逐个核对，同样适用于 2 项清单），应看到 **2 项全部 `OK`**（公共清单只列便携 zip 和 `acceptance-report.json`，不会列出清单自身）。同时打开 `acceptance-report.json` 确认 `success: true` 且 `summary.failed` 为 `0`。
+- **只下载了便携 zip 的普通用户**：`sha256sum -c` 会因找不到清单里另一项 `acceptance-report.json` 而报该行 FAILED（但便携 zip 那一行仍显示 `OK`）。此时更简单的做法是用 PowerShell 计算哈希后与 `SHA256SUMS.txt` 里便携 zip 所在行对比：
+
+```powershell
+# 在只放着便携 zip 和 SHA256SUMS.txt 的目录执行
+$zip = Get-ChildItem .\teacher-desk-*-win-x64-portable.zip | Select-Object -First 1
+(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+Select-String -Path .\SHA256SUMS.txt -Pattern ([regex]::Escape($zip.Name))
+```
+
+上面打印出的 64 位哈希与 `Select-String` 输出中该文件名前的哈希一致即完整无损。注意 `verify_portable.py` 的黑盒报告（`portable-acceptance-report.json`）在 CI 中作为门禁运行，**不作为第 4 个附件公开上传**。
 
 ---
 
@@ -892,8 +908,8 @@ Manifest hash/size mismatch for docs/...
 
 1. **先确认你比对的是哪一层清单**：如果你在平铺 `release-dist/` 目录手动跑了内部 `manifest.json` 的脚本校验，报错是预期现象（平铺目录结构跟 zip 内部不同，见 4.3 节），改到解压后的目录或 `release-dist/acceptance/` 再验。
 2. **若是通过官方渠道下载的 Release zip 或附件**：重新下载一次，排除浏览器/下载工具断点续传损坏、网络代理截断或网盘/IM 二次压缩转存。
-3. **不要用旧 `SHA256SUMS.txt` 搭配新下载的 zip**（跨批次混放文件）：由于 zip 内含 `build_time_utc`，每次重新构建 zip 的哈希都会变。`sha256sum -c` 出现部分 OK 部分 FAILED 时，先检查这堆文件是不是同一次构建的产物（对照各附件修改时间或 Release 构建批次，确保 7 个文件来自同一个 Release 资产列表 / 同一次 workflow run）。
-4. **在 GitHub Release 页面手动替换/补传过单个文件但未更新全部附件**：`publish` 步骤用 `gh release upload "$TAG" ./* --clobber` 一次性上传同一批次的全部 7 个文件（含配套的 `SHA256SUMS.txt` 和 `manifest.json`），不要人工只重传 `.zip` 而留下旧的 `SHA256SUMS.txt`。
+3. **不要用旧 `SHA256SUMS.txt` 搭配新下载的 zip**（跨批次混放文件）：每次重新构建 zip 字节都会变化（zip 时间戳与构建元数据），因此哈希也随之变化。`sha256sum -c` 出现 mismatch 时，先检查文件是不是来自同一批发布（等 `Release` workflow 的 `publish` job 完全结束后，一次性重新下载 3 个公开附件，确保来自同一个 Release 资产列表 / 同一次 workflow run）。
+4. **在 GitHub Release 页面手动替换/补传过单个文件但未更新配套清单**：`publish` 步骤会先清理非白名单附件，再用 `gh release upload "$TAG" ./* --clobber` 上传 `upload/` 下同一批次的全部 **3 个公开文件**（便携 zip、重新生成的公共 `SHA256SUMS.txt`、`acceptance-report.json`）。不要人工只重传便携 zip 而留下旧的公共 `SHA256SUMS.txt`；若手动补传，必须一并更新清单中对应哈希。
 5. 若确认哈希对不上且排除了混批/下载损坏：按供应链安全事件处理，**不要继续安装该 wheel**，向发布者核对 SHA-256 指纹。
 
 ### 8.3 `venv_pip_install_and_init` 失败（pip 慢、超时、离线、代理与编译问题）
@@ -914,7 +930,7 @@ export PIP_DISABLE_PIP_VERSION_CHECK="1"
 
 python verify.py --bundle-dir .
 # 或在仓库根：
-python tools/verify_package.py --zip release-dist/teacher-desk-2.0.0-acceptance.zip --report release-dist/acceptance-report.json
+python tools/verify_package.py --zip release-dist/teacher-desk-2.0.1-acceptance.zip --report release-dist/acceptance-report.json
 ```
 
 #### Windows PowerShell
@@ -1083,3 +1099,117 @@ rm -rf <报告所在目录>/acceptance-failure-logs
 ```
 
 > Windows 上若 `Remove-Item -Recurse -Force` 仍提示文件被占用或路径过长，常见原因是 venv 内长路径或某终端 cwd 停在目录里：先关闭所有相关终端/VS Code 窗口，稍等几秒让系统句柄释放后重试；必要时使用 `cmd /c rmdir /s /q "D:\temp\td-verify-debug"`。另外 Python 的 `shutil.rmtree` 对只读属性文件在某些老版本下会失败——本仓库验收脚本对清理均加了 `ignore_errors=True`，而手动 `Remove-Item -Force` 可强制删除只读文件。
+---
+
+## 9. Windows 绿色免安装便携包（build_portable.py 与 verify_portable.py）
+
+自 `2.0.1` 起，面向普通用户的 GitHub Release 主交付物从 wheel / 验收 zip 改为 **Windows x64 绿色免安装 zip**：解压即用，运行电脑无需安装 Python、Node.js 或外部数据库服务，数据使用包内目录下的 SQLite 单文件数据库。
+
+### 9.1 zip 目录布局与运行时隔离原理
+
+压缩包内**只有一个顶层目录 `TeacherDesk/`**，解压后结构如下：
+
+```text
+TeacherDesk/
+├── Start Teacher Desk.bat     # 一键启动脚本（纯 ASCII 内容 + CRLF 换行）
+├── 使用说明.txt               # 中文使用说明（UTF-8 with BOM，记事本可直接打开）
+├── runtime/                   # 自包含 Python 3.11 运行时与全部运行依赖
+│   ├── python.exe             # CPython 3.11 解释器（不依赖系统 PATH 中的 python）
+│   ├── pythonw.exe / python311.dll / python3.dll / vcruntime*.dll
+│   ├── *.pyd / 其它运行时 DLL  # 来自构建机 Python DLLs 目录的原生扩展与依赖库
+│   ├── python311._pth         # 隔离路径配置：. / Lib / Lib\site-packages + import site
+│   ├── LICENSE.txt
+│   └── Lib/                   # 标准库（剔除测试/ensurepip/venv 等）+ site-packages 运行依赖与 app 包
+└── data/                      # 【首次启动后自动生成，压缩包内不预置】
+    ├── ddclass.db             # SQLite 数据库（内嵌 Alembic 迁移 + 初始种子账号）
+    └── .env                   # 首次启动生成的配置（随机强 SECRET_KEY + 指向该 db 的 DATABASE_URL）
+```
+
+- **为什么不直接用 `python -m venv` 复制**：普通 venv 的 `pyvenv.cfg` 硬编码指向创建它的原 Python 安装目录，换到用户电脑即失效。这里改为从构建机 `sys.base_prefix` 直接复制解释器与标准库，再用 `runtime/python311._pth` 把 `sys.path` 严格锁定在 `runtime/` 目录内（同时启动参数带 `-B` 禁止写 `.pyc`）。Windows 加载 `.pyd` 依赖 DLL 时，根目录 `runtime/` 本身也在 DLL 搜索路径内。
+- **运行时依赖安装方式**：构建脚本用当前 Python 执行 `python -m pip install --disable-pip-version-check --no-compile --target <staging>/runtime/Lib/site-packages <刚构建的 wheel>`，把项目 `app` 包（含内嵌双 SPA 与 Alembic 脚本）及全部固定版本依赖装进隔离目录，然后清理其中的 `__pycache__`、`bin` 与 `Scripts`。
+- **标准库精简排除集**：`_ignore_stdlib` 排除 `site-packages`、`__pycache__`、`test`、`tests`、`idlelib`、`turtledemo`、`tkinter`、`ensurepip`、`venv` 及 `*.pyc`/`*.pyo`。其中排除 `ensurepip` 与 `venv` 特别重要：前者自带 pip/setuptools 的 `.whl` 安装包，后者自带嵌套的 `python.exe` 副本；排除后便携 zip 内**不含任何 `.whl`**，体积也更小。
+- **绝不打进 zip 的内容**：任何 `.env`、已有 SQLite `.db`、`.whl`、`.tgz`、开发依赖、`node_modules`、源码 `.git` 与 cpolar。首次运行由后端 bootstrap 逻辑在包内 `data/` 下现场生成随机 `SECRET_KEY` 的 `.env` 并建库；二次启动不会覆盖非空已有 `.env`。
+
+### 9.2 启动脚本为何用纯 ASCII、端口参数与停止/升级方式
+
+- **跨 Windows 语言代码页的可靠性**：中文 Windows 的 cmd 默认 OEM 代码页是 CP936（GBK），英文 Windows（包括 GitHub `windows-latest`）常是 CP437。若把中文写进 GBK 编码的 `.bat`，GBK 双字节尾字节可能等于 `0x5C`（`\`）、`0x5E`（`^`）、`0x7C`（`|`）等 cmd 元字符，在英文代码页下会把一行命令从中间劈开造成语法错误。因此 `Start Teacher Desk.bat` 的**文件名与内容均为纯 ASCII**（构建时用 `.encode("ascii")` 强制校验，出现非 ASCII 字符立即失败），并以 CRLF 写入，在 `chcp 437`、`chcp 936`、`chcp 65001` 下解析行为一致。中文说明放在 UTF-8 BOM 的 `使用说明.txt` 与 GitHub Release notes 里。
+- **启动脚本核心行为**（`build_start_bat` 生成）：
+  1. `cd /d "%~dp0"`：无论用户从哪里调用，工作目录切到 `.bat` 所在的 `TeacherDesk/` 目录；
+  2. `set "PORT=%~1"`，未传参数时默认 `8001`；窗口标题设为 `Teacher Desk (Port %PORT%)` 并打印英文访问入口与数据库路径提示；
+  3. 自动打开浏览器：若未定义环境变量 `TEACHER_DESK_NO_BROWSER`，执行一条延迟 5 秒后 `start http://localhost:%PORT%/` 的后台命令（自动化验收时通过设置 `TEACHER_DESK_NO_BROWSER=1` 关闭弹浏览器，避免 CI 无桌面环境干扰）；
+  4. 执行核心服务：`"%~dp0runtime\python.exe" -B -m app.cli --data-dir "%~dp0data" --port %PORT%`——显式指定 `--data-dir` 为包内 `data`，即使调用者 cwd 在别处也不会把数据库/`.env` 写到包外；
+  5. 服务停止后 `pause >nul` 等待按键，方便用户看清退出提示再关窗。停止服务可直接按 `Ctrl+C` 或关闭该黑色窗口。
+- **为什么 `.bat` 不带 `--host 127.0.0.1`**：后端默认监听地址允许同局域网电脑访问（方便办公室内其他老师/家长设备访问）；若仅需严格本机回环，可通过后端支持的 CLI `--host` 自行扩展启动脚本。局域网内其他电脑无法访问时优先检查 Windows 防火墙专用网络放行规则。
+
+### 9.3 构建脚本 CLI 参数、清空时机与正确执行顺序
+
+`tools/build_portable.py` 仅支持在 **Windows x64 + Python 3.11** 环境执行（`copy_python_runtime` 会检查 `sys.base_prefix` 下存在 `python.exe` 与 `python311.dll`，否则抛出明确错误）。
+
+```bash
+# 默认：先运行 tools/build_release.py 全新构建 wheel/tgz/验收 zip，再生成便携 zip
+python tools/build_portable.py
+
+# 可选参数：
+# --skip-wheel-build   若 release-dist/ 下已存在当前版本的 wheel（teacher_desk-<version>-py3-none-any.whl）则复用，不重新跑 build_release.py；若不存在仍会自动构建
+# --out <路径>          自定义输出 zip 路径（默认 release-dist/teacher-desk-<version>-win-x64-portable.zip）
+python tools/build_portable.py --skip-wheel-build
+python tools/build_portable.py --out release-dist/teacher-desk-2.0.1-win-x64-portable.zip
+```
+
+**关键清空时机**：`build_release.py` 每次执行开始都会安全清空整个 `release-dist/`。因此：
+
+- 刚跑完 `build_release.py` 和 `verify_package.py`，又运行不带 `--skip-wheel-build` 的 `build_portable.py` 时，之前生成的 `acceptance-report.json` 和旧验收 zip 会被先清掉再重建（便携 zip 本身在最后一步写入新的 `release-dist/`，不会被删）。
+- **本地想一次跑齐两套验收又节省时间**，推荐顺序为：
+
+  ```bash
+  python tools/build_portable.py
+  python tools/verify_package.py --report release-dist/acceptance-report.json
+  python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+  ```
+
+  这样内部 wheel 验收与便携 zip 验收在同一份 `release-dist/` 下先后生成报告（两个验收器都不会清空 `release-dist/`）。CI 中 `build`（Linux）与 `portable`（Windows）本来就是两台隔离 runner，互不影响。
+
+### 9.4 独立黑盒验收器 `tools/verify_portable.py`
+
+仅能在 Windows 上运行（非 Windows 直接 `SystemExit` 退出）。只依赖 Python 标准库与仓库内 `tools/verify_package.py`、`tools/build_portable.py` 的辅助函数，**验收目标 zip 时不需要激活项目 `.venv`**，只要本机有一个 Python 能启动该脚本即可——因为被测服务的运行完全使用解压包内的 `runtime/python.exe`。
+
+```bash
+# CI 同款（自动定位 release-dist/ 下唯一 teacher-desk-*-win-x64-portable.zip）
+python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+
+# 可选参数：
+# --zip <路径>          显式指定便携 zip（显式路径不存在报 FileNotFoundError；不传参时候选为 0 个报 FileNotFoundError、多于 1 个报 ValueError 提示传 --zip）
+# --work-dir <目录>     指定解压与日志工作目录（默认系统临时目录下自动创建 teacher-desk-portable-verify-*）
+# --keep-work-dir       成功后也保留工作目录便于手工检查（默认成功自动重试删除工作目录）
+```
+
+6 个顺序执行的检查（**首败短路**：某一步失败后后续步骤不再执行，`run()` 汇总结果为失败）：
+
+| 序号 | check `name` | 验证要点 |
+| --- | --- | --- |
+| 1 | `archive_layout` | 解压到 `work_dir/unpacked`：zip 全部条目都在 `TeacherDesk/` 下，含 `runtime/python.exe`、`Start Teacher Desk.bat`、`使用说明.txt`，不含任何 `.whl`，且**不预置 `data/` 目录** |
+| 2 | `runtime_isolation` | 在剥离 Python/Node 的最小干净环境下运行包内 `runtime/python.exe -B -c` 探针：`sys.prefix` 等于 `runtime/` 真实路径、`app.__file__` 位于 `runtime/` 内、`sys.path` 每一项都在 `runtime/` 内（`python311._pth` 隔离生效） |
+| 3 | `bat_boot_health` | 动态选取空闲端口作为 `%1` 传给真实 `.bat`，故意把子进程 `cwd` 放在包目录**之外**以检验 `cd /d` 与 `--data-dir` 隔离；通过 `[<SystemRoot>\System32\cmd.exe, "/c", "call", "<bat路径>", "<端口>"]` 启动（用 `os.path.join` 保证反斜杠 cmd 路径避免正斜杠 `argv[0]` 触发 cmd 解析怪癖；用 `call` 保证含空格/中文路径被正确解析），最多等 90 秒直到 `/health` 返回 200 |
+| 4 | `http_spa_auth` | `admin`/`teacher1` 登录拿 JWT；admin 访问 `/api/auth/me`、`/api/classes`、`/api/students`、`/api/subjects`、`/api/scores`、`/api/semesters`、`/api/dashboard/stats` 7 个接口全 200；`teacher1` 访问 `/api/users` 为 403；`/openapi.json` 200；教师端 `/`、`/login`、`/dashboard`、`/students` 与家长端 `/parent/`、`/parent/login`、`/parent/scores` 共 7 个 HTML 页面及其引用资产全 200（家长端资产路径必须以 `/parent/` 开头）；未知 `/api/*` 返回 404 且非 HTML |
+| 5 | `sqlite_data_files` | `data/ddclass.db` 非空、`data/.env` 存在、`SECRET_KEY` 长度 ≥32（加入脱敏列表）、`DATABASE_URL` 指向 `ddclass.db`；用只读 URI `file:...?mode=ro` 查 SQLite 非内部表数量 ≥20 且 `users >= 1`；包根目录、工作目录根均无泄漏的 `.env` 或 `ddclass.db` |
+| 6 | `restart_persistence` | 用 `taskkill /PID <pid> /T /F` 杀掉进程树并确认端口释放 → 二次启动 `.bat` → `/health` 恢复 200、`data/.env` 中 `SECRET_KEY` 与首次**逐字相同**（未被重置覆盖）→ admin 重新登录并访问 `/api/auth/me` 返回 200 |
+
+最小干净环境（`minimal_clean_env`）说明：只保留 `SystemRoot`、`WINDIR`、`SystemDrive`、`PATHEXT`、指向 `System32` 的 `COMSPEC`、指向 `work_dir` 的 `TEMP`/`TMP` 和 `PYTHONIOENCODING=utf-8`/`PYTHONUTF8=1`（及验收时的 `TEACHER_DESK_NO_BROWSER=1`），`PATH` 仅包含 `<SystemRoot>\System32` 与 `<SystemRoot>`，不带 `PYTHONPATH`、不带 `VIRTUAL_ENV`，也不继承宿主 shell 的 `SECRET_KEY`/`DATABASE_URL` 等可能干扰测试的环境变量。
+
+**报告、脱敏与失败现场**：
+
+- JSON 报告顶层字段：`tool`（固定 `"teacher-desk-portable-verifier"`）、`success`（布尔，全部检查通过且生命周期正常收尾才为 `true`）、`zip`（便携 zip 文件名）、`checks`（每项含 `name`、`status`：`passed`/`failed`、`duration_ms`、`detail`）、`summary`（`total`、`passed`、`failed` 计数）。
+- 报告文本在写出前经 `verify_package.redact_secrets` 脱敏（密码、JWT、`SECRET_KEY` 等）外加正则 `token[=:\s]+...` 二次脱敏；失败时还会把 `logs/`（含 `portable-bat.log`）脱敏后复制到 `<报告所在目录>/portable-failure-logs/`，并保留 `work_dir` 现场（控制台会打印路径）。
+- 注意 `render_report_json` 在失败明细里会做字符串替换脱敏，因此若 `SECRET_KEY` 未生成或断言信息本身很短属正常，完整后端报错栈仍应从脱敏后的 `portable-bat.log` 查看。
+
+### 9.5 内部产物、CI 交接 artifact 与公开 Release 附件边界总表
+
+| 文件 / Artifact | 产生位置 | 作用与可见性 |
+| --- | --- | --- |
+| `teacher-desk-<v>-win-x64-portable.zip` | Windows `build_portable.py` | **对外 Release 主附件**（公开）；普通用户只需下载并解压双击 `.bat` |
+| 公共 `SHA256SUMS.txt`（2 项） | `publish` job 用 `build_sha256sums_text` 重新生成 | **对外 Release 附件**（公开）；覆盖便携 zip + `acceptance-report.json` |
+| `acceptance-report.json`（wheel/npm 7/7） | Linux `build` job 的 `verify_package.py` | **对外 Release 附件**（公开）；展示发布包内嵌包的黑盒验收结论 |
+| 便携验收报告 `portable-acceptance-report.json` | Windows `portable` job 的 `verify_portable.py` | CI 门禁产物，**不作为公开 Release 附件**；失败时可在 Actions artifact `portable-failure-logs` 中下载 |
+| `release-assets`（7 个内部平铺文件） | Linux `build` job `Stage flat release upload directory` | 内部交接 artifact（含 `manifest.json` 供 `git_sha` 审计）；`publish` 只从中取 `acceptance-report.json` |
+| `release-portable`（1 个便携 zip） | Windows `portable` job `Stage portable upload directory` | 内部交接 artifact；`publish` 下载到 `upload/` 后原字节上传为公开便携 zip 附件 |
+| wheel、2 个 `.tgz`、内部 `-acceptance.zip`、`manifest.json`、本地 5 项 `SHA256SUMS.txt` | `tools/build_release.py` | 内部构建、黑盒验收与 `git_sha` 审计用；`2.0.1` 起**不再作为公开 Release 附件**（若同一 Release 历史上曾有这些附件，重跑新版 `publish` 会通过 `delete-asset` 清理） |

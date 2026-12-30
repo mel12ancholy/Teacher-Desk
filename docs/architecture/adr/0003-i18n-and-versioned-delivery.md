@@ -149,16 +149,16 @@
 
 1. **默认 `contents: read`，写权限最小化到唯一 job**：
    - `ci.yml` 顶层声明 `permissions: { contents: read }`，`backend`、`frontend`、`package` 三个 job 全部只读——它们只跑测试、构建与验收、用 `actions/upload-artifact@v4` 上传产物，没有任何理由写仓库内容或发 Release；
-   - `release.yml` 顶层同样声明 `permissions: { contents: read }`，`build` job 显式声明 `permissions: { contents: read }`（测试、构建、跑黑盒验收、上传 artifact 全在只读权限下完成）；
-   - **只有 `publish` job**（且 `needs: build`）声明 `permissions: { contents: write }`。`test_workflows.py` 用断言锁定：`write_blocks` 遍历所有 job 后必须恰好等于 `["publish"]`——防止有人图省事把顶层权限直接改成 `contents: write` 让 build/test 步骤也拿到写权限。
+   - `release.yml` 顶层同样声明 `permissions: { contents: read }`，`build`（Linux）与 `portable`（Windows，`needs: build`）job 均显式声明 `permissions: { contents: read }`（测试、构建、跑黑盒验收、上传 artifact 全在只读权限下完成）；
+   - **只有 `publish` job**（且 `needs: [build, portable]`）声明 `permissions: { contents: write }`。`test_workflows.py` 用断言锁定：`write_blocks` 遍历所有 job 后必须恰好等于 `["publish"]`——防止有人图省事把顶层权限直接改成 `contents: write` 让 build/test 步骤也拿到写权限。
 2. **只使用临时 `GITHUB_TOKEN`，禁止依赖外部发布 secrets（`secrets.*`）**：
    - CI 与 Release 全流程都**不引用 `secrets.`**（由测试断言）：发布目标只有 GitHub Releases（不是 PyPI、不是 npm registry），所以不需要 `PYPI_API_TOKEN` / `NPM_TOKEN` 这类长期有效的第三方凭证；`publish` job 调 `gh` CLI 时通过步骤级 `env` 显式传 `GH_TOKEN: ${{ github.token }}`（job 结束即失效的临时令牌，且权限受 job `permissions` 限制）。
    - `test_workflows.py` 还断言所有含 `gh release` 的 `publish` 步骤必须在 `env` 中包含 `GH_TOKEN`，防止漏配环境变量导致 `gh` 在非交互 CI 环境报认证失败。
-3. **幂等发布（可安全重跑）**：`publish` job 先用 `actions/download-artifact@v4` 下载 `release-assets` 到 `upload` 并再次运行 `sha256sum -c SHA256SUMS.txt` 验证下载无损，然后执行幂等发布逻辑：
-   - 若 `gh release view "$TAG"` 判断远端已存在该 tag 对应的 Release → 不重复 `create`（不报错）；
-   - 若不存在 → `gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes` 创建并自动生成基于 commit 的 Release Notes 初稿；
-   - 最后统一 `gh release upload "$TAG" ./* --clobber`（`--clobber` 允许覆盖同名资产）把 `.whl`、`.tgz`、验收 zip、外层 `SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json` 上传上去。
-   - 由此，如果 `publish` job 在上传了一半资产时因网络抖动失败，直接在 GitHub 上 **Re-run failed jobs** 即可安全补齐，不会出现「Release 已存在导致第二次 create 失败」或「旧资产残留与新资产混在一起」。
+3. **幂等发布（可安全重跑）与白名单公开附件收敛**（2.0.1 起调整：普通用户更需要开箱即用的绿色 zip，而非 wheel/tgz 开发产物）：`portable` job 在 `windows-latest`（Python 3.11）构建内置运行时的绿色 zip 并通过 `verify_portable.py` 6 步黑盒验收，产出交接 artifact `release-portable`；`publish` job 下载 `release-assets` 到 `internal-assets`、下载 `release-portable` 到 `upload`，只把 `internal-assets/acceptance-report.json` 与便携 zip 放入 `upload/`，重新生成覆盖这 2 项的公共 `SHA256SUMS.txt` 并运行 `sha256sum -c`（2 项 OK），再执行幂等发布逻辑：
+   - 若 `gh release view "$TAG"` 判断远端已存在该 tag 对应的 Release → 不重复 `create`，保留原标题与说明（保护人工编辑）；
+   - 若不存在 → `gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"` 创建并写入面向普通用户的中文使用说明（替代原来的 `--generate-notes`）；
+   - 先列出远端资产并用 `gh release delete-asset` 清理不在白名单中的旧附件，再统一 `gh release upload "$TAG" ./* --clobber` 上传 3 个公开文件：Windows 绿色免安装 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`（`.whl`、`.tgz`、内部验收 zip、`manifest.json` 仅保留在内部构建与交接 artifact 中，不再公开）。
+   - 由此，如果 `publish` job 在上传了一半资产时因网络抖动失败，直接在 GitHub 上 **Re-run failed jobs** 即可安全补齐收敛，不会出现「Release 已存在导致第二次 create 失败」或「非白名单旧附件残留」。若仓库启用 Immutable Releases，覆盖/删附件会被拒绝，应发布新的 PATCH 版本 tag。
 4. **CI 上传步骤必须有显式 `if` 条件**：测试强制所有 `actions/upload-artifact` 步骤声明 `if`（测试报告类用 `always()` 保证失败也上传，正式产物类用 `success()`），避免 CI 红灯时连 junit、覆盖率与 `acceptance-failure-logs/` 都拿不到，开发者只能对着一行退出码干瞪眼。
 
 ### 2.9 为什么自动化流程（构建脚本、CI、Release、子代理）绝不执行 `git commit` / `git tag` / `git push`
@@ -170,7 +170,7 @@
 - **坚持这一纪律的五个理由**：
   1. **避免 CI 自触发死循环与分支保护失效**：如果 CI 在 `push` 到 `main` 时自动 commit「bump version」或改 CHANGELOG 再 push 回 `main`，每次 push 又触发新一轮 workflow，处理不当会形成无限提交循环（虽然可用 `[skip ci]` 缓解，但本质是坏味道）；同时机器人直接 push 到 `main` 绕过了分支保护的人工 review 规则。
   2. **多代理/多人共享工作区的 git 安全**：本项目采用多子代理并行改代码的 SDD 模式，任何子代理或自动化脚本执行 `git add`/`git mv`/`git commit` 都会争抢 `.git/index.lock` 或把其他代理尚未完成、未通过测试的改动一起卷进提交，造成难以拆解的污染。自动化只操作普通文件，git 状态收口由唯一的负责人显式完成。
-  3. **供应链安全与最小爆炸半径**：在 CI 构建环境里跑 `build_release.py` 会执行构建工具和代码，若构建脚本/依赖被篡改，而 workflow 又持有能 `git push` 写仓库的长期 PAT 或自动 commit 权限，攻击就能自我复制进主干分支（经典的 CI 供应链蠕虫路径）。我们的 `build` job 只有 `contents: read`，即使构建脚本完全被攻破也**无法往仓库里推任何 commit 或 tag**，只能污染当次未发布成功的构建产物——而 `build` 与 `publish` 之间通过 artifact 传递且 publish 前还有哈希自验，把风险压缩到最小范围。
+  3. **供应链安全与最小爆炸半径**：在 CI 构建环境里跑 `build_release.py` 会执行构建工具和代码，若构建脚本/依赖被篡改，而 workflow 又持有能 `git push` 写仓库的长期 PAT 或自动 commit 权限，攻击就能自我复制进主干分支（经典的 CI 供应链蠕虫路径）。我们的 `build` 与 `portable` job 只有 `contents: read`，即使构建脚本完全被攻破也**无法往仓库里推任何 commit 或 tag**，只能污染当次未发布成功的构建产物——而构建 job 与 `publish` 之间通过交接 artifact 传递、publish 只取白名单文件且上传前还有公共清单哈希自验，把风险压缩到最小范围。
   4. **构建可复现性与清晰的 commit 溯源**：发布产物应当来自**仓库中已存在、已评审、不可变的一个 commit**，`manifest.json` 里的 `git_sha` 就是这个真实 commit。如果 CI 在构建前还自动 commit 一次改文件，那么产物的 `git_sha` 指向的将是用户克隆 tag 时**不存在于源码里的另一个提交**（tag 指 A 提交，包内代码却是 A + 机器人提交 B 的内容），导致「按 tag checkout 源码永远构建不出字节级相同的产物」。不改文件只构建才能保证 tag 源码与发布包内容严格对应。
   5. **幂等与权责清晰**：tag 一旦由人推送就代表「对这个 commit 的发布意图已确认」，之后的 CI/Release 只是这个意图的执行者；失败了用 `gh release upload --clobber` 幂等重试，而不是让机器人反复生成新 commit 和新 tag 号掩盖失败原因。
 
@@ -203,7 +203,7 @@
 
 ### 方案 F：CI 自动 bump PATCH 版本、自动 `git tag` 并推 tag 触发发布，或自动发布到 PyPI/npm
 
-- **不选原因**：违背本项目「零 secrets、最小权限、tag 由人确认意图、构建可复现对应 tag commit」的原则；自动 tag 还容易把版本号打在未通过完整黑盒验收的 commit 上（而本方案是人先在分支改好版本，tag push 后 CI 验证版本一致且全测试+黑盒验收通过才允许 publish）。GitHub Releases 作为唯一发布渠道配合 `gh release upload --clobber` 已完全满足班主任下载 zip/whl/tgz 的需求，无需引入 PyPI/npm 发布凭证与自动版本机器人。
+- **不选原因**：违背本项目「零 secrets、最小权限、tag 由人确认意图、构建可复现对应 tag commit」的原则；自动 tag 还容易把版本号打在未通过完整黑盒验收的 commit 上（而本方案是人先在分支改好版本，tag push 后 CI 验证版本一致且全测试+黑盒验收通过才允许 publish）。GitHub Releases 作为唯一发布渠道配合 `gh release upload --clobber` 与白名单收敛已满足班主任下载绿色免安装 zip 开箱即用的需求（服务器部署所需 wheel 也可本地 `build_release.py` 构建），无需引入 PyPI/npm 发布凭证与自动版本机器人。
 
 ## 4. 后果（Consequences）
 

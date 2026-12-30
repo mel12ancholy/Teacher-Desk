@@ -476,7 +476,8 @@ def main(argv: list[str] | None = None) -> int:
             flat_tgzs["parent"].name: flat_tgzs["parent"].read_bytes(),
             MANIFEST_FILENAME: manifest_bytes,
         }
-        (release_dir / SHA256_FILENAME).write_text(build_sha256sums_text(top_hash_targets), encoding="utf-8")
+        # Write bytes with LF explicitly so Git Bash `sha256sum -c` also works when built on Windows.
+        (release_dir / SHA256_FILENAME).write_bytes(build_sha256sums_text(top_hash_targets).encode("utf-8"))
 
         print("Release build complete:")
         for p in sorted(release_dir.iterdir()):

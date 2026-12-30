@@ -67,9 +67,9 @@
 | `test_permissions.py` | 权限判断统一模块（P1-2 重构项回归） | `app/core/permissions.py` 的 `is_admin`/`is_class_teacher`/`is_teacher`（仅任课）/`is_staff` 对大小写与空白容错、`is_teacher` 与 `is_staff` 语义区分、各模块未重复定义分叉权限判断 |
 | `test_scores_date_persistence.py` | 成绩 `exam_date` 入库类型、批量原子回滚与 update 满分返回回归 | `Score.exam_date` 写入为 Python `date` 纯日期（非字符串）、空串转 `None`、非法日期 400；批量导入遇错整批 rollback 不残留半批；更新接口返回满分/有效信息正确 |
 | `test_settings_persistence.py` | 系统设置持久化回归：`batch-update` upsert 与默认键幂等种子 | `POST /api/settings/batch-update` 存在更新/不存在新增、布尔值序列化为 `'true'/'false'`、非 admin 写 403、`GET /public` 公开且不含私有键泄露风险；种子重复执行不覆盖用户自定义值 |
-| `test_workflows.py` | GitHub Actions workflow 结构测试（Windows 友好、无需 bash） | PyYAML `BaseLoader` 解析 `ci.yml` 与 `release.yml` 的触发器、权限最小化、job 拓扑与 `needs`、upload 条件、关键命令与禁止引用仓库 secrets（详见 §6） |
+| `test_workflows.py` | GitHub Actions workflow 结构测试（Windows 友好、无需 bash） | 自定义 `GitHubActionsLoader`（基于 `SafeLoader` 的 YAML 1.2 布尔规则）解析 `ci.yml` 与 `release.yml` 的触发器、权限最小化、job 拓扑与 `needs`、upload 条件、关键命令与禁止引用仓库 secrets（详见 §6） |
 
-统计注意：**当前 pytest 全量实测 `151 passed, 2 subtests passed`（22 个测试文件 + `conftest.py`），后端行覆盖率 58.85% 达到 55% 门禁**。后续用例增减时，以 CI 实测全绿与 `pytest --collect-only -q` 实际收集数为准（旧《功能说明》写的「40 用例」等历史数字早已过时，切勿再引用）；稳定的结构事实是「`tests/` 下 22 个 `test_*.py` 测试文件 + `conftest.py`」。
+统计注意：**当前 pytest 全量实测 `169 passed, 2 subtests passed`（22 个测试文件 + `conftest.py`），后端行覆盖率 58.85% 达到 55% 门禁**。后续用例增减时，以 CI 实测全绿与 `pytest --collect-only -q` 实际收集数为准（旧《功能说明》写的「40 用例」等历史数字早已过时，切勿再引用）；稳定的结构事实是「`tests/` 下 22 个 `test_*.py` 测试文件 + `conftest.py`」。
 
 ## 3. 前端 Vitest、jsdom 与测试基建
 
@@ -243,13 +243,13 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
 
 `tests/test_workflows.py` 用 Python `unittest`（可被 pytest 正常收集执行）对 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 做**纯结构静态校验**，不依赖 bash、不需要推送 GitHub 就能在 Windows 本地跑。
 
-### 6.1 为什么必须用 PyYAML `BaseLoader`
+### 6.1 为什么用自定义 `GitHubActionsLoader`（YAML 1.2 布尔语义）
 
-`load_workflow(name)` 中写的是 `yaml.load(text, Loader=yaml.BaseLoader)`，注释明确说明原因：
+`load_workflow(name)` 中写的是 `yaml.load(text, Loader=GitHubActionsLoader)`。`GitHubActionsLoader` 继承 `yaml.SafeLoader`，但**复制并替换了隐式布尔 resolver**，只把 `true`/`True`/`TRUE` 与 `false`/`False`/`FALSE` 解析为布尔值：
 
-- YAML 1.1 规范把未加引号的 `on`、`off`、`yes`、`no` 视为布尔关键字。PyYAML 默认的 `SafeLoader` 会把 workflow 顶层的键 `on:` 解析成 Python 布尔值 **`True`**（键名变成 `True` 而非字符串 `"on"`），导致测试里 `wf["on"]` 抛 `KeyError`。
-- `BaseLoader` 把所有键与标量都解析为**字符串**，保留 `"on"` 为字符串键（所以测试断言 `wf["on"]["push"]["branches"] == ["main"]`、`wf["permissions"] == {"contents": "read"}` 能直接成立）。
-- 注意 `BaseLoader` 的副作用：所有标量值都是字符串（如 `python-version` 写成 `'3.10'` 与 `3.10` 取出来都是 `'3.10'` 字符串，不会变成 float `3.1`——这也是 GitHub Actions Python 版本矩阵常写 `'3.10'` 的原因，YAML float `3.10` 会变成 `3.1` 导致装错 Python 3.1！）。测试断言时因此按字符串比较。
+- 默认 `SafeLoader` 遵循 YAML 1.1，会把 workflow 顶层的键 `on:`（以及 `off`、`yes`、`no`）解析成 Python 布尔值 `True`，导致 `wf["on"]` 抛 `KeyError`。去掉 YAML 1.1 布尔 resolver 后，`on:` 保留为字符串键 `"on"`，`wf["on"]["push"]["branches"] == ["main"]` 等断言成立。
+- 同时保留 YAML 1.2 标准布尔值解析（不像 `BaseLoader` 把所有标量都变成字符串）：因此 `concurrency.cancel-in-progress: true` 解析为真正的 Python 布尔 `True`，测试用 `self.assertIs(wf["concurrency"]["cancel-in-progress"], True)` 强制检查——这正好能拦截当初把 `cancel-in-progress` 写成带引号字符串 `'true'` 导致 GitHub Actions workflow schema 校验失败的真实回归。
+- 对于 `required: true`（`workflow_dispatch` 输入）同样用 `assertIs(..., True)` 断言为真布尔；`python-version` 写成 `'3.11'` 时保留字符串 `'3.11'`，避免 YAML 浮点数把 `3.10` 变成 `3.1` 装错 Python。
 
 ### 6.2 对 CI 与 Release 的具体结构断言
 
@@ -265,10 +265,11 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
 - **Release（`release.yml`）**：
   - `on.push.tags == ["v*"]`，`workflow_dispatch.inputs.tag.required` 为真（手动触发发布必须输入 tag）；
   - 顶层 `permissions == {"contents": "read"}`；
-  - `jobs` 键集合恰为 `{"build", "publish"}`；`jobs["build"]["permissions"] == {"contents": "read"}`；`jobs["publish"]["needs"] == "build"` 且 `jobs["publish"]["permissions"] == {"contents": "write"}`；
-  - **全文件只有 `publish` 这一个 job 拥有 `contents: write`**（`write_blocks == ["publish"]`），顶层的默认 `contents: read` 与 `build` job 都保持只读；
-  - `build` job 的 `run` 必须包含：`sync_or_check_version.py --check --tag`（校验 tag 与代码版本一致）、`tools/build_release.py`、`tools/verify_package.py`（发布前必须在 CI 跑过黑盒验收！）、`release-dist/upload`（组织平铺上传目录）；
-  - `publish` job 的 `run` 必须包含：`sha256sum -c SHA256SUMS.txt`（下载 artifact 后先验哈希再发布）、`gh release view`（判断 release 是否已存在实现幂等）、`gh release create`、`--generate-notes`（新建 release 自动生成发布说明）、`--clobber`（覆盖上传同名资产保证重跑安全）；且所有含 `gh release` 的命令步骤的 `env` 中必须显式提供 `GH_TOKEN`（workflow 内用 `${{ github.token }}` 注入，不硬编码 token）；
+  - `jobs` 键集合恰为 `{"build", "portable", "publish"}`：`build` 为 `ubuntu-latest` 且 `permissions == {"contents": "read"}`；`portable` 为 `windows-latest`、`needs == "build"`、`permissions == {"contents": "read"}`；`publish` 的 `needs == ["build", "portable"]` 且 `permissions == {"contents": "write"}`；
+  - **全文件只有 `publish` 这一个 job 拥有 `contents: write`**（`write_blocks == ["publish"]`），顶层默认 `contents: read`，`build` 与 `portable` 都显式只读；
+  - `build` job 的 `run` 必须包含：`sync_or_check_version.py --check --tag`、`tools/build_release.py`（含 `python tools/build_release.py`）、`tools/verify_package.py`、`release-dist/upload`（内部交接 staging 目录）；
+  - `portable` job 的 `steps` 中必须有 `setup-python` 指定 `python-version == "3.11"`（`portable` 步骤 `with` 字典里的值因 YAML 引号是字符串），`run` 必须含 `tools/build_portable.py`、`tools/verify_portable.py`，序列化 steps 文本须含 `release-portable`；
+  - `publish` 的 `download-artifact` 列表必须包含 `("release-assets", "internal-assets")` 与 `("release-portable", "upload")`；其 `run` 必须含：`sha256sum -c SHA256SUMS.txt`、`build_sha256sums_text`（重新生成公共 2 项哈希清单）、`internal-assets/acceptance-report.json` 且**不含** `internal-assets/*` 通配上传、以及 `gh release view`、`gh release create`、`--notes-file` 且**不含** `--generate-notes`、`gh release delete-asset`（白名单清理旧附件）、`--clobber`，同时 `pub_run` **不得包含** `*.whl` 或 `*.tgz`（禁止公开上传 wheel/tgz）；所有含 `gh release` 的命令步骤的 `env` 必须显式含 `GH_TOKEN`；
   - 整个 release workflow 文本**不得出现 `"secrets."`**（不依赖 PyPI/npm 发布 token——2.0 发布渠道是 GitHub Releases 上传安装包资产，不发 PyPI/npm registry，因此用 `GITHUB_TOKEN` 即可，绝不配置 PyPI/npm 发布机密）。
 
 ## 7. CI 工作流（`ci.yml`）三 job 详解
@@ -283,22 +284,25 @@ omit = ["*/pytest-of-*/*", "*/pytest-*/*", "*/test_wheel*/extracted/*"]
 
 注意：CI 的 `package` job 在 `verify_package.py` 中运行 pip/npm install 时，Linux runner 自带外网与预装 Python/Node 缓存；若企业内网 GitHub Actions runner 无外网，需要预先配置 pip/npm 镜像源环境变量。`release.yml` 与 `ci.yml` 中调用 `verify_package.py` 同样使用不传 `--zip` 的自动定位命令（`python tools/verify_package.py --report release-dist/acceptance-report.json`），因此验收 zip 文件名随 `pyproject.toml` 版本变化而自动适配，未来升到 `2.1.0` 等版本时无需修改 workflow 或 `test_workflows.py`。
 
-## 8. Release 工作流（`release.yml`）两阶段（非矩阵）与版本一致性
+## 8. Release 工作流（`release.yml`）三 job 拓扑（跨 Linux/Windows，非矩阵）与版本一致性
 
-Release 的触发器为 `push` tag `v*` 或手动 `workflow_dispatch`（必填字符串输入 `tag`）。它和 CI 不同：**没有多平台/多版本 matrix 矩阵**（矩阵只在 CI `backend` job 的 Python `3.10`/`3.11`），而是 Ubuntu 上的 **`build` → `publish` 两阶段串行**（测试矩阵的覆盖已在合并入 main 前的 CI 完成，发布侧集中做一次权威构建+验收+幂等发布）：
+Release 的触发器为 `push` tag `v*` 或手动 `workflow_dispatch`（必填字符串输入 `tag`）。它没有 Python 版本 matrix 矩阵（版本矩阵只在 CI `backend` job 的 Python `3.10`/`3.11`），而是 **`build`（Ubuntu）→ `portable`（Windows）→ `publish`（Ubuntu）三 job 流水线**（`portable` `needs: build`，`publish` `needs: [build, portable]`）。内部 wheel/tgz 验收产物与面向普通用户的 Windows 绿色免安装 zip 分开构建、分别黑盒验收，最终只把 3 个白名单文件公开到 GitHub Release：
 
-1. **`build` job**（`permissions: contents: read`）：
-   - checkout 指定 ref：`workflow_dispatch` 时 checkout `inputs.tag` 对应提交，`push` tag 时 checkout `github.ref`（保证手动重跑老 tag 时构建的是该 tag 的代码，而不是 main 最新代码）；
-   - Python `3.11` + Node `22`（pip/npm 开启 cache）→ `pip install -e ".[dev]"` + `npm ci`；
-   - 校验 `RELEASE_TAG` 格式匹配正则 `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`（允许如 `v2.0.0` 或预发布 `v2.1.0-rc.1`，拒绝不带 `v` 或格式错误的字符串），再执行 `python scripts/sync_or_check_version.py --check --tag "$RELEASE_TAG"`（核对 tag 去掉 `v` 后的版本号与 `pyproject.toml`、各 `package.json`、`app/__init__.py`、`package-lock.json` 完全一致，且 CHANGELOG 中已写好对应版本发布段且格式合法）；
-   - 跑完整质量门：后端 `pytest tests -q --junitxml=junit-backend.xml --cov=app --cov-fail-under=55 --cov-report=xml:coverage-backend.xml --cov-report=term-missing`（与 CI 相同的覆盖率硬门禁 `--cov-fail-under=55`）、前端 `npm run i18n:check` + `npm run typecheck` + `npm run test:coverage` + `npm run build`；
-   - `python tools/build_release.py` 生成全部产物 → `python tools/verify_package.py --report release-dist/acceptance-report.json` 自动定位唯一验收 zip 做黑盒验收；
-   - 组平铺上传目录 `release-dist/upload/`：复制所有 `.whl`、`.tgz`、`.zip` 以及 `SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json` 到 `upload/` 下，并在 `upload` 目录内执行 `sha256sum -c SHA256SUMS.txt` 自验（注意此时 `SHA256SUMS.txt` 是构建脚本写的外层顶层清单——包含 zip、wheel、两个 tgz 和 `manifest.json` 共 5 个顶层文件哈希，随后 `upload` 里多了后拷入的 `acceptance-report.json` 不在该 5 项内，不影响 `sha256sum -c` 对清单内 5 项的校验通过）；
-   - `if: success()` 语义（默认成功）上传 `release-assets` artifact（`path: release-dist/upload/`，`if-no-files-found: error` 一个文件都没有直接判失败）；`if: failure()` 时上传 `release-failure-logs`（`acceptance-report.json` 与 `acceptance-failure-logs/`）。
-2. **`publish` job**（`needs: build`，**唯一** `permissions: contents: write` 的 job）：
-   - `actions/checkout@v4` + `actions/download-artifact@v4`（下载 `release-assets` 到 `upload` 目录）；
-   - 在 `upload` 目录再次 `sha256sum -c SHA256SUMS.txt`（验证 artifact 上传下载往返未损坏）；
-   - 用 `env: GH_TOKEN: ${{ github.token }}, TAG: ...` 执行幂等发布脚本：若 `gh release view "$TAG"` 已存在该 Release，打印已存在提示；否则 `gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes` 创建 Release；最后 `gh release upload "$TAG" ./* --clobber` 把所有资产强制覆盖上传——因此 **Release workflow 失败修复后可以直接重跑而不会因为「Release 或资产已存在」卡死**。
+1. **`build` job**（Ubuntu，`permissions: contents: read`）：
+   - checkout 指定 ref（`workflow_dispatch` 取 `inputs.tag`，`push` 取 `github.ref`）→ Python `3.11` + Node `22` → 安装依赖 → tag 正则与 `sync_or_check_version.py --check --tag` 校验 → 后端 pytest 55% 覆盖率门禁与前端四连门禁（i18n/typecheck/coverage/build）；
+   - `python tools/build_release.py` → `python tools/verify_package.py --report release-dist/acceptance-report.json`（内部 wheel/tgz 7 步黑盒验收）；
+   - 组内部交接目录 `release-dist/upload/`（7 个内部平铺文件：whl、2 tgz、验收 zip、内部 `SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json`），在其中跑 `sha256sum -c SHA256SUMS.txt`（核对内部清单的 5 项）；上传为内部交接 artifact `release-assets`（`if-no-files-found: error`），失败时传 `release-failure-logs`。这 7 个文件**不再原样公开到 Release**。
+2. **`portable` job**（Windows `windows-latest`，`needs: build`，`permissions: contents: read`）：
+   - 同样 checkout 目标 tag ref，setup Python `3.11` 与 Node `22` 并安装依赖；
+   - `python tools/build_portable.py`：内部先跑 `build_release.py` 出新 wheel，再组装内置 Python 3.11 运行时（`python311._pth` 隔离路径、pip `--target` 安装运行依赖、排除 `ensurepip`/`venv` 使包内无 `.whl`）、纯 ASCII CRLF 的 `Start Teacher Desk.bat` 与 UTF-8 BOM `使用说明.txt`，生成 `release-dist/teacher-desk-<版本>-win-x64-portable.zip`；
+   - `python tools/verify_portable.py --report release-dist/portable-acceptance-report.json`：6 步便携包黑盒验收（布局、运行时隔离、无 Python/Node PATH 下真实 `.bat` 启动健康检查、SPA/RBAC/404、SQLite 与 `.env` 落盘、重启 `SECRET_KEY` 不变持久化）；
+   - `Stage portable upload directory`（`shell: bash`）：把唯一便携 zip 复制到 `release-portable-upload/` 并断言恰 1 个 zip 且无 whl → 上传交接 artifact `release-portable`（`if-no-files-found: error`），失败时上传 `portable-failure-logs`。
+3. **`publish` job**（Ubuntu，`needs: [build, portable]`，**唯一** `permissions: contents: write` 的 job）：
+   - checkout（同一 tag `ref`）→ 两次 `download-artifact`：把 `release-assets` 下载到 `internal-assets/`、把 `release-portable` 下载到 `upload/`；
+   - `Stage public release assets (allowlist only)`：只把 `internal-assets/acceptance-report.json` 复制进 `upload/`，用 `build_sha256sums_text` 重新生成只覆盖这 2 个文件的公共 `upload/SHA256SUMS.txt`（断言恰 2 项且含便携 zip）；
+   - `Generate public release notes`：在工作区根目录（不在 `upload/` 内）生成中文普通用户使用说明 `release-notes.md`；
+   - `Verify SHA256 checksums`（`working-directory: upload`）：`sha256sum -c SHA256SUMS.txt` 输出 **2 项 OK**；
+   - `Create or update GitHub Release (idempotent, public allowlist)`（`env` 含 `GH_TOKEN: ${{ github.token }}`、`TAG`、`NOTES_FILE`）：Release 不存在时 `gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"`（写入中文使用说明，不用 `--generate-notes`），已存在时保留原标题与 notes；随后列出远端全部资产，凡不在 `upload/` 本地文件名集合中的一律 `gh release delete-asset "$TAG" "$name" --yes` 清理（自动移除旧 `.whl`、`.tgz`、内部 zip、`manifest.json`），最后 `gh release upload "$TAG" ./* --clobber` 上传 3 个公开文件。因此 **Release workflow 失败修复后可以直接重跑收敛而不会因为「Release 或资产已存在」卡死**（注意仓库若启用 Immutable Releases，则覆盖与删附件都会被平台拒绝，应发新 PATCH 版本）。
 
 ## 9. 本地验证命令清单
 

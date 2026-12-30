@@ -81,30 +81,162 @@ jobs:
             release-dist/acceptance-report.json
             release-dist/acceptance-failure-logs/
 
+  portable:
+    name: Build and verify Windows portable zip
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: |
+          python -m pip install -e ".[dev]"
+          npm ci
+      - name: Build Windows portable zip
+        run: python tools/build_portable.py
+      - name: Black-box verify Windows portable zip
+        run: python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+      - name: Stage portable upload directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-portable-upload
+          cp release-dist/teacher-desk-*-win-x64-portable.zip release-portable-upload/
+          python -c "from pathlib import Path; z=sorted(Path('release-portable-upload').glob('*.zip')); assert len(z)==1, z; assert not list(Path('release-portable-upload').glob('*.whl'))"
+      - name: Upload portable zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-portable
+          if-no-files-found: error
+          path: release-portable-upload/
+      - name: Upload portable verification failure logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-failure-logs
+          if-no-files-found: ignore
+          path: |
+            release-dist/portable-acceptance-report.json
+            release-dist/portable-failure-logs/
+
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, portable]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - name: Download internal acceptance outputs
+        uses: actions/download-artifact@v4
         with:
           name: release-assets
+          path: internal-assets
+      - name: Download verified Windows portable zip
+        uses: actions/download-artifact@v4
+        with:
+          name: release-portable
           path: upload
+      - name: Stage public release assets (allowlist only)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          cp internal-assets/acceptance-report.json upload/acceptance-report.json
+          python - <<'PY'
+          from pathlib import Path
+          from tools.build_release import build_sha256sums_text
+          upload = Path("upload")
+          entries = {
+              p.name: p.read_bytes()
+              for p in sorted(upload.iterdir())
+              if p.is_file() and p.name != "SHA256SUMS.txt"
+          }
+          assert len(entries) == 2, f"Expected portable zip + acceptance report, got {sorted(entries)}"
+          assert any(n.endswith("-win-x64-portable.zip") for n in entries), sorted(entries)
+          (upload / "SHA256SUMS.txt").write_bytes(build_sha256sums_text(entries).encode("utf-8"))
+          print("Public release files:", sorted(p.name for p in upload.iterdir()))
+          PY
+      - name: Generate public release notes
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["REPO_URL"]
+          zip_name = next(p.name for p in Path("upload").iterdir() if p.name.endswith("-win-x64-portable.zip")).name
+          lines = [
+              "## Windows 绿色免安装版（普通用户推荐）",
+              "",
+              "不需要安装 Python、Node.js 或任何数据库，自带 SQLite 数据库与运行环境，解压即用。",
+              "",
+              "### 下载哪个文件？",
+              "",
+              f"- **普通用户只需下载 `{zip_name}`**",
+              "- `SHA256SUMS.txt`：可选，用于核对下载文件完整性（可用 `sha256sum -c SHA256SUMS.txt` 或 PowerShell `Get-FileHash`）",
+              "- `acceptance-report.json`：本次发布构建的自动化黑盒验收报告（供开发者/审计查看）",
+              "",
+              "### 使用方法（Windows 10 / 11 64 位）",
+              "",
+              f"1. 将 `{zip_name}` **完整解压**到普通文件夹（例如 `D:\\TeacherDesk\\`，不要放在 `C:\\Program Files` 下）。",
+              "2. 双击解压目录里的 **`Start Teacher Desk.bat`**（脚本采用纯英文编码以兼容所有系统语言，窗口内英文提示属正常现象）。",
+              "3. 首次运行会自动建库，约 5~15 秒后浏览器自动打开；若未打开请手动访问：",
+              "   - 教师端：`http://localhost:8001/`",
+              "   - 家长端：`http://localhost:8001/parent/`",
+              "4. 修改端口（可选）：在 cmd 中执行 `\"Start Teacher Desk.bat\" 8002`。",
+              "",
+              "### 初始账号（首次登录后请立即修改密码）",
+              "",
+              "- 管理员：`admin` / `admin123`",
+              "- 班主任演示账号：`teacher1` / `123456`",
+              "- 家长端：在教师端「学生管理」为学生生成 8 位家长码后登录。",
+              "",
+              "### 数据保存与升级",
+              "",
+              "- 数据保存在解压目录的 `data` 文件夹（`ddclass.db` 数据库与 `.env` 密钥配置，`.env` 请勿外发）。",
+              "- 备份：停止服务后复制整个 `data` 文件夹。",
+              "- 升级：解压新版本压缩包，把旧版本的 `data` 文件夹复制进去覆盖即可保留全部数据。",
+              "",
+              f"完整版本变更记录见 [CHANGELOG.md]({repo}/blob/{tag}/CHANGELOG.md)。",
+          ]
+          notes = "\n".join(lines) + "\n"
+          Path("release-notes.md").write_text(notes, encoding="utf-8")
+          PY
       - name: Verify SHA256 checksums
         working-directory: upload
         run: sha256sum -c SHA256SUMS.txt
-      - name: Create or update GitHub Release (idempotent)
+      - name: Create or update GitHub Release (idempotent, public allowlist)
         working-directory: upload
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          NOTES_FILE: ${{ github.workspace }}/release-notes.md
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG exists; uploading assets with --clobber"
+            echo "Release $TAG exists; preserving existing title/notes, reconciling assets"
           else
-            gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes
+            gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"
           fi
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
+            if [ -n "$name" ] && [ ! -f "$name" ]; then
+              echo "Removing non-public release asset: $name"
+              gh release delete-asset "$TAG" "$name" --yes
+            fi
+          done
           gh release upload "$TAG" ./* --clobber

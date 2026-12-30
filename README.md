@@ -5,6 +5,8 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4.svg)](https://tailwindcss.com/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/mel12ancholy/Teacher-Desk)](https://github.com/mel12ancholy/Teacher-Desk/releases/latest)
+[![CI](https://github.com/mel12ancholy/Teacher-Desk/actions/workflows/ci.yml/badge.svg)](https://github.com/mel12ancholy/Teacher-Desk/actions/workflows/ci.yml)
 
 **Teacher Desk（班主任工作台）** 面向班主任与任课教师的日常班级管理：学生、成绩、考勤、座位、操行（德育）、积分一站式管理，深度考试报告与学生分析，以及凭 8 位家长码免登录查询的家长端。支持本地 / 局域网部署、单端口内嵌 SPA 运行或独立前后端部署，数据自主可控。
 
@@ -69,12 +71,34 @@ flowchart LR
 | `packages/shared/` | 共享 HTTP 客户端（Axios 拦截器解包 `response.data`）与 Excel 读写 |
 | `packages/i18n/` | i18next + ICU 初始化、Intl 格式化、`import.meta.glob` 聚合的多语言 JSON 资源 |
 | `scripts/` | `dev.py` 三进程开发编排、i18n 提取/检查/伪本地化脚本、版本与文档检查脚本 |
-| `tools/` | `build_release.py` 打包、`verify_package.py` 独立黑盒验收、`smoke_full_api.py` API 冒烟 |
+| `tools/` | `build_release.py` 内部构建打包、`verify_package.py` wheel/npm 黑盒验收、`build_portable.py` Windows 绿色免安装 zip 构建、`verify_portable.py` 绿色 zip 黑盒验收、`smoke_full_api.py` API 冒烟 |
 | `tests/` | pytest 后端/打包/文档/CI 测试、Vitest 共享 setup 与基线 fixture |
-| `.github/workflows/` | `ci.yml`（后端/前端/打包验收三 job）与 `release.yml`（tag 构建 + 幂等 GitHub Release 发布） |
+| `.github/workflows/` | `ci.yml`（后端/前端/打包验收三 job）与 `release.yml`（`build` 内部 Linux 验收 → `portable` Windows 绿色 zip 构建与验收 → `publish` 精简白名单幂等发布 GitHub Release） |
 | `docs/` | 功能文档、架构与 ADR、交付运维文档与截图资产 |
 
-## 快速开始（方式一：开发者 Monorepo）
+## 快速开始（方式一：下载绿色免安装 zip，普通用户推荐）
+
+普通用户**不需要安装 Python、Node.js 或任何数据库服务**：绿色包已内置 Windows x64 Python 3.11 运行时、后端与内嵌前端、SQLite 数据库，解压即用。
+
+1. 打开 **[GitHub Releases 最新发布页](https://github.com/mel12ancholy/Teacher-Desk/releases/latest)**，在 **Assets** 中只下载 `teacher-desk-<版本>-win-x64-portable.zip`（例如 `teacher-desk-2.0.1-win-x64-portable.zip`）。
+2. 将 zip **完整解压**到普通文件夹（例如 `D:\TeacherDesk\`）。请勿放在 `C:\Program Files` 等需要管理员权限的目录，也不要直接在压缩软件预览窗口里运行。
+3. 双击解压目录 `TeacherDesk` 内的 **`Start Teacher Desk.bat`**：
+   - 脚本与窗口提示采用纯英文 ASCII 编码，以保证在中文（GBK）与英文（CP437）Windows 代码页下都能被 cmd 正确解析；中文说明请查看同目录的 `使用说明.txt`。
+   - 首次启动会自动创建 `data\ddclass.db` 与随机密钥配置 `data\.env` 并执行数据库迁移，约需 5~15 秒；随后约 5 秒自动打开浏览器。
+4. 浏览器访问入口（未自动打开时手动输入）：
+
+   | 入口 | 默认地址 | 凭证 |
+   |---|---|---|
+   | 教师端 | `http://localhost:8001/` | 管理员 `admin / admin123`；班主任演示账号 `teacher1 / 123456`（首次登录后请立即在「个人中心」修改密码） |
+   | 家长端 | `http://localhost:8001/parent/` | 在教师端「学生管理」为学生生成 8 位家长码后凭码登录 |
+
+- **修改端口**：在 cmd 中进入解压后的 `TeacherDesk` 目录执行 `"Start Teacher Desk.bat" 8002`（注意 cmd 里不要写成 `cmd /c "路径"` 单层引号形式，直接运行 bat 或带参数调用即可）。
+- **停止服务**：在黑色运行窗口按 `Ctrl+C` 或直接关闭窗口。若 8001 端口被占用，换用上面的端口参数启动。
+- **数据备份与升级**：所有数据都在解压目录的 `data` 文件夹（`data\ddclass.db` 数据库 + `data\.env` 密钥配置，`.env` 含密钥请勿外发）。备份时先停止服务再复制整个 `data` 文件夹；升级新版本时解压新版 zip，把旧文件夹里的 `data` 文件夹整个复制到新解压的 `TeacherDesk` 目录即可保留全部数据。
+- **局域网访问**：同一局域网的电脑可用 `http://<本机IP>:8001/` 访问；若打不开，请在 Windows 防火墙提示中允许专用网络访问。本绿色包面向本机/局域网自用，公网正式部署请使用 HTTPS 反向代理方案。
+- **可选完整性校验**：如需核对下载文件未被损坏，可同时下载 Release 页面的 `SHA256SUMS.txt` 放到 zip 同目录，在 Git Bash / Linux 执行 `sha256sum -c SHA256SUMS.txt`（应看到便携 zip 与 `acceptance-report.json` 两项 `OK`；若只下载了便携 zip，用 PowerShell `Get-FileHash` 对照清单中对应行哈希即可）。Release 页面的 `acceptance-report.json` 是本次发布自动化黑盒验收报告（供开发者/审计查看）。
+
+## 快速开始（方式二：开发者 Monorepo）
 
 要求：**Python >= 3.10**（建议 3.11）、**Node.js >= 20.19（推荐 Node 22）** 与 npm 10+。
 
@@ -110,13 +134,13 @@ npm run dev:parent                # 家长端 http://localhost:5174（Windows �
 - 首次运行若无 `.env` 会自动生成（随机 `SECRET_KEY` + 默认 SQLite `ddclass.db`）。`SECRET_KEY` 为空或命中模板弱密钥时后端**拒绝启动**并提示可复制的随机密钥。
 - **安全提醒**：`admin/admin123`、`teacher1/123456` 仅为本地初始种子账号，首次登录后请立即在「个人中心」修改或让用户管理重置；生产部署务必换强密码、强 `SECRET_KEY` 并改用 PostgreSQL。
 
-## 快速开始（方式二：安装单端口 wheel 软件包）
+## 快速开始（方式三：本地安装单端口 wheel 软件包）
 
-无需 Node.js、无需单独启动前端。构建好的 wheel 内嵌了教师端（`/`）与家长端（`/parent/`）的 React 生产产物：
+面向需要在服务器或 Python 虚拟环境中部署的开发者：无需 Node.js 运行前端、无需单独启动前端进程，wheel 内嵌了教师端（`/`）与家长端（`/parent/`）的 React 生产产物。GitHub Release 页面不再公开提供 `.whl`，本地先用 `python tools/build_release.py` 生成：
 
 ```bash
-# 安装打包产物（或从 PyPI/Release 下载 wheel 后安装）
-python -m pip install release-dist/teacher_desk-2.0.0-py3-none-any.whl
+python tools/build_release.py
+python -m pip install release-dist/teacher_desk-2.0.1-py3-none-any.whl
 
 # 在独立的运行目录执行（自动生成该目录的 .env 与 ddclass.db，或指定 --data-dir）
 mkdir teacher-desk-runtime && cd teacher-desk-runtime
@@ -159,21 +183,30 @@ npm run build              # 构建 apps/web 与 apps/parent 生产 dist
 
 ## 软件包产物与黑盒验收
 
-执行完整构建（自动校验版本、构建 root base 与 `/parent/` base、内嵌打包 wheel、生成两个独立 npm `.tgz` 与验收 zip，并在结束后恢复工作树）：
+构建分为内部构建打包（`build_release.py`）与 Windows 绿色免安装包构建（`build_portable.py`）两类：
 
 ```bash
+# 内部构建：自动校验版本、构建 root base 与 /parent/ base、内嵌打包 wheel、
+# 生成两个独立 npm .tgz 与验收 zip（开始时会清空 release-dist/，结束后恢复工作树）
 python tools/build_release.py
+
+# Windows 绿色免安装包：内部先调用 build_release.py 产出新 wheel（同样清空并重建 release-dist/），
+# 再组装内置 Python 3.11 运行时并压缩出便携 zip。需 Windows x64 + Python 3.11。
+python tools/build_portable.py
 ```
 
-`release-dist/` 产物：
+`release-dist/` 本地产物（前 5 个归档文件来自 `build_release.py`，便携 zip 来自 `build_portable.py`）：
 
-| 文件 | 用途 |
-|---|---|
-| `teacher_desk-2.0.0-py3-none-any.whl` | 内嵌双 SPA 的单端口 Python 包，提供 `teacher-desk` 命令 |
-| `teacher-desk-web-2.0.0.tgz` | 教师端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-web` bin） |
-| `teacher-desk-parent-2.0.0.tgz` | 家长端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-parent` bin） |
-| `teacher-desk-2.0.0-acceptance.zip` | 含 3 个包文件、`verify.py`、`manifest.json`、内部 `SHA256SUMS.txt`、README 与 `docs/` 的自包含验收包 |
-| `SHA256SUMS.txt`、`manifest.json`、`README.md` | 顶层校验清单与元数据 |
+| 文件 | 用途 | 是否出现在 GitHub Release 公开页面 |
+|---|---|---|
+| `teacher-desk-2.0.1-win-x64-portable.zip` | Windows 绿色免安装包：内置 Python 运行时、依赖与双 SPA，双击 `Start Teacher Desk.bat` 即用 | **是**（普通用户只需下载这个） |
+| `teacher_desk-2.0.1-py3-none-any.whl` | 内嵌双 SPA 的单端口 Python 包，提供 `teacher-desk` 命令 | 否（内部构建/验收产物） |
+| `teacher-desk-web-2.0.1.tgz` | 教师端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-web` bin） | 否（内部构建/验收产物） |
+| `teacher-desk-parent-2.0.1.tgz` | 家长端预构建 dist + 零依赖 `bin/serve.mjs`（`teacher-desk-parent` bin） | 否（内部构建/验收产物） |
+| `teacher-desk-2.0.1-acceptance.zip` | 含 3 个包文件、`verify.py`、`manifest.json`、内部 `SHA256SUMS.txt`、README 与 `docs/` 的自包含验收包 | 否（内部交接与验收用） |
+| `SHA256SUMS.txt`、`manifest.json`、`README.md` | 本地顶层校验清单（覆盖 5 个内部文件）与元数据 | `SHA256SUMS.txt` 与 `manifest.json` 不公开；Release 上的公共 `SHA256SUMS.txt` 只覆盖便携 zip 与 `acceptance-report.json` |
+
+> GitHub Release 公开页面固定只有 **3 个平铺附件**：便携 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`（内部 `build` 的 wheel/npm 7 步黑盒验收报告）。`release.yml` 会把不在白名单内的旧附件自动清理，保证重跑幂等收敛。
 
 独立前端 `.tgz` 用法（自动托管 SPA 并代理 `/api` 与 `/health`）：
 
@@ -182,29 +215,36 @@ node node_modules/@teacher-desk/web/bin/serve.mjs --port 3000 --api-target http:
 # 或环境变量：PORT=5174 API_TARGET=http://127.0.0.1:8001 node node_modules/@teacher-desk/parent/bin/serve.mjs
 ```
 
-黑盒验收（仅用 Python 标准库 + 外部 node/npm 子进程，可在无源码目录执行）：
+黑盒验收：
 
 ```bash
+# 内部 wheel/npm 7 步验收（仅用 Python 标准库 + 外部 node/npm 子进程，可在无源码目录执行）
 python tools/verify_package.py --report release-dist/acceptance-report.json
-# 自动定位 release-dist 下唯一验收 zip；也可显式指定 --zip release-dist/teacher-desk-2.0.0-acceptance.zip
+# 自动定位 release-dist 下唯一验收 zip；也可显式指定 --zip release-dist/teacher-desk-2.0.1-acceptance.zip
 # 首次排错可加 --keep-work-dir；成功默认自动清理临时 venv、SQLite 与子进程
+
+# Windows 绿色 zip 6 步验收（仅 Windows 可跑，只用 Python 标准库，不需要本机预装到 PATH 的 Python/Node 参与运行）
+python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+# 自动定位 release-dist 下唯一 *-win-x64-portable.zip；可选 --zip / --work-dir / --keep-work-dir
+# 注意：若先跑 build_release.py 再跑 build_portable.py，后者会再次清空 release-dist/，
+# 因此本地同时跑两类验收时推荐顺序为：build_portable.py → verify_package.py → verify_portable.py
 ```
 
 详见[软件包与验收](./docs/delivery/packages-and-acceptance.md)。
 
 ## 版本、CHANGELOG 与手动发布（SemVer）
 
-- 版本号遵循 **SemVer**：当前 `2.0.0` 在 `pyproject.toml`、`app/__init__.py`（`__version__`）、根及全部 5 个 workspace `package.json`、`package-lock.json` 中严格一致，并由 `scripts/sync_or_check_version.py` 校验。
+- 版本号遵循 **SemVer**：当前 `2.0.1` 在 `pyproject.toml`、`app/__init__.py`（`__version__`）、根及全部 5 个 workspace `package.json`、`package-lock.json` 中严格一致，并由 `scripts/sync_or_check_version.py` 校验。
 - `CHANGELOG.md` 遵循英文 Keep a Changelog：`[Unreleased]` 置顶且发布时为空，历史版本严格倒序，链接引用块固定在文件末尾。发布前将变更整理进新版本 section，运行 `python scripts/sync_or_check_version.py --check --tag vX.Y.Z` 自检。
-- CI 配置见[CI/CD 文档](./docs/delivery/ci-cd.md)：`push` 到 `main` / PR 触发 `CI`；推送 `v*` tag 或手动触发 `Release`（输入 tag）会校验 tag 与版本一致、跑完全部测试与黑盒包验收后，以最小 `contents: write` 权限幂等创建/更新 GitHub Release。
+- CI 配置见[CI/CD 文档](./docs/delivery/ci-cd.md)：`push` 到 `main` / PR 触发 `CI`；推送 `v*` tag 或手动触发 `Release`（输入 tag）后，`build`（Linux 测试、内部打包与 wheel 黑盒验收）→ `portable`（Windows 绿色 zip 构建与黑盒验收）→ `publish`（以最小 `contents: write` 权限幂等发布仅含便携 zip、公共 `SHA256SUMS.txt`、验收报告 3 个附件的 GitHub Release，并附中文使用说明）。
 - **手动发布命令（本项目维护流程默认不自动执行任何 git 写操作）**：
 
 ```bash
-git add -A
-git commit -m "release: v2.0.0"
-git tag v2.0.0
+git add <本次发布涉及的具体文件...>   # 精确列出文件，严禁混入 .env 或未审查改动
+git commit -m "release: v2.0.1"
+git tag -a v2.0.1 -m "Release v2.0.1"
 git push origin main
-git push origin v2.0.0
+git push origin v2.0.1
 ```
 
 ## 隐私与 `.env` 安全

@@ -5,11 +5,13 @@ Uses unittest.TestCase so it can also be executed without pytest conftest side e
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
 
+from tools import build_portable as bp
 from tools import build_release as br
 from tools import verify_package as vp
 
@@ -386,6 +388,102 @@ class ReportRedactionTestsExtra(unittest.TestCase):
         self.assertNotIn("admin123", content)
         self.assertNotIn(secret_key, content)
         self.assertIn("***", content)
+
+
+class PortableBuildHelpersTests(unittest.TestCase):
+    def test_pth_pins_relative_runtime_paths_and_site_packages(self):
+        lines = bp.python_pth_lines(3, 11).splitlines()
+        self.assertEqual(lines, [".", "Lib", "Lib\\site-packages", "import site"])
+
+    def test_start_bat_is_pure_ascii_crlf_for_any_windows_codepage(self):
+        self.assertEqual(bp.PORTABLE_LAUNCHER_NAME, "Start Teacher Desk.bat")
+        self.assertTrue(bp.PORTABLE_LAUNCHER_NAME.isascii())
+        bat = bp.build_start_bat()
+        self.assertTrue(bat.isascii(), "bat must be ASCII-only to parse identically on CP437/CP936/CP65001")
+        self.assertNotIn("\n", bat.replace("\r\n", ""))
+        self.assertIn('"%~dp0runtime\\python.exe" -B -m app.cli', bat)
+        self.assertIn('--data-dir "%~dp0data"', bat)
+        self.assertIn('if "%PORT%"=="" set "PORT=8001"', bat)
+        self.assertIn("TEACHER_DESK_NO_BROWSER", bat)
+        self.assertIn("cd /d \"%~dp0\"", bat)
+        # 启动行必须指向随包运行时，不能退回到系统 PATH 中的 python
+        launch_lines = [ln for ln in bat.splitlines() if "-m app.cli" in ln]
+        self.assertEqual(len(launch_lines), 1)
+        self.assertTrue(launch_lines[0].startswith('"'))
+        self.assertIn('set "PORT=9123"', bp.build_start_bat(9123))
+
+    def test_readme_explains_sqlite_data_and_upgrade(self):
+        text = bp.build_portable_readme("2.0.1")
+        for needle in ("2.0.1", "ddclass.db", "data\\.env", "8001", "admin", "SQLite", "data", bp.PORTABLE_LAUNCHER_NAME):
+            self.assertIn(needle, text)
+        self.assertIn("不需要安装 Python", text)
+
+    def test_default_port_and_version_match_project_metadata(self):
+        self.assertEqual(bp.PORTABLE_DEFAULT_PORT, 8001)
+        self.assertRegex(bp.load_version(ROOT), r"^\d+\.\d+\.\d+")
+
+    def test_stdlib_ignore_strips_bundled_wheels_and_nested_venv_exes(self):
+        ignored = bp._ignore_stdlib(
+            "Lib",
+            ["ensurepip", "venv", "json", "site-packages", "__pycache__", "os.py"],
+        )
+        self.assertEqual(ignored, {"ensurepip", "venv", "site-packages", "__pycache__"})
+
+
+class PortableVerifyHelpersTests(unittest.TestCase):
+    def setUp(self):
+        from tools import verify_portable as vport
+
+        self.vp = vport
+        self.tmp = Path(tempfile.mkdtemp(prefix="port-verify-unit-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_resolve_portable_zip_auto_locates_unique_release_asset(self):
+        rd = self.tmp / "release-dist"
+        rd.mkdir()
+        (rd / "teacher-desk-2.0.1-acceptance.zip").write_bytes(b"internal")
+        with self.assertRaises(FileNotFoundError):
+            self.vp.resolve_portable_zip(None, rd)
+
+        target = rd / "teacher-desk-2.0.1-win-x64-portable.zip"
+        target.write_bytes(b"portable")
+        self.assertEqual(self.vp.resolve_portable_zip(None, rd), target.resolve())
+
+        (rd / "teacher-desk-2.0.0-win-x64-portable.zip").write_bytes(b"older")
+        with self.assertRaises(ValueError):
+            self.vp.resolve_portable_zip(None, rd)
+        self.assertEqual(self.vp.resolve_portable_zip(target, rd), target.resolve())
+        with self.assertRaises(FileNotFoundError):
+            self.vp.resolve_portable_zip(self.tmp / "missing.zip", rd)
+
+    def test_public_launcher_cmd_uses_call_and_windows_cmd_path(self):
+        bat = self.tmp / "TeacherDesk" / "Start Teacher Desk.bat"
+        cmd = self.vp.public_launcher_cmd(bat, 8123)
+        self.assertTrue(cmd[0].lower().endswith("cmd.exe"), cmd[0])
+        if os.name == "nt":
+            self.assertIn("\\", cmd[0])
+        self.assertEqual(cmd[1:4], ["/c", "call", str(bat)])
+        self.assertEqual(cmd[4], "8123")
+
+    def test_minimal_clean_env_excludes_python_node_and_repo_paths(self):
+        env = self.vp.minimal_clean_env(self.tmp, no_browser=True)
+        self.assertNotIn("PYTHONPATH", env)
+        self.assertNotIn("VIRTUAL_ENV", env)
+        self.assertEqual(env["TEACHER_DESK_NO_BROWSER"], "1")
+        self.assertNotIn(".venv", env["PATH"].lower())
+        parts = env["PATH"].split(os.pathsep)
+        self.assertTrue(all("system32" in p.lower() or p.lower().endswith(("windows", "windows\\")) for p in parts), parts)
+
+    def test_render_report_json_redacts_passwords_tokens_and_secrets(self):
+        secret_key = "sk-live-0123456789abcdef0123456789abcdef"
+        checks = [{"name": "login", "status": "passed", "duration_ms": 1.5, "detail": f"token abc.def.ghi SECRET_KEY={secret_key}"}]
+        raw = self.vp.render_report_json(checks, secrets=["admin123", secret_key], zip_name="x.zip")
+        self.assertNotIn(secret_key, raw)
+        self.assertNotIn("abc.def.ghi", raw)
+        self.assertIn("***", raw)
+        payload = json.loads(raw)
+        self.assertEqual(payload["summary"], {"total": 1, "passed": 1, "failed": 0})
+        self.assertIs(payload["success"], True)
 
 
 if __name__ == "__main__":

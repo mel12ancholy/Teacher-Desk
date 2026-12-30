@@ -17,7 +17,8 @@
 | 形态 | 组件与默认端口 | 页面入口 | 适用场景与特点 |
 |---|---|---|---|
 | **Vite 三端口开发模式** | 后端 FastAPI `8001` + 教师端 Vite `3000` + 家长端 Vite `5174`；SQLite（默认）或 PostgreSQL | 教师端 `http://<主机>:3000/`；家长端 `http://<主机>:5174/`（**不带** `/parent/` 前缀）；API 文档 `http://<主机>:8001/docs` | 本地开发联调。Vite 提供 React HMR，并把 `/api` 代理到 `127.0.0.1:8001`（`BACKEND_TARGET` 可改）。`npm run dev` 一键拉起三进程 |
-| **wheel 单端口模式（推荐生产/单机）** | 仅 1 个 Python 进程 `teacher-desk`，默认端口 `8001`；内嵌 `app/static/web` 与 `app/static/parent` | 教师端 `http://<主机>:8001/`；家长端 `http://<主机>:8001/parent/`；API 文档 `http://<主机>:8001/docs` | 安装 wheel 即可运行，运行机**不需要 Node.js**，无需单独启动前端；`/`、`/parent/` 与 `/api` 同源，无跨域问题 |
+| **Windows 绿色免安装 zip（普通用户单机/局域网零安装）** | 1 个包内 `runtime/python.exe` 进程，默认端口 `8001`（可用 `"Start Teacher Desk.bat" 8002` 改端口）；内嵌运行时与双 SPA | 教师端 `http://<主机>:8001/`；家长端 `http://<主机>:8001/parent/` | 从 GitHub Release 下载 `teacher-desk-<版本>-win-x64-portable.zip` 解压，双击 `Start Teacher Desk.bat`；无需安装 Python/Node/数据库。显式 `--data-dir "%~dp0data"` 把 SQLite 与 `.env` 固定在解压目录的 `data/` 下（不受调用时 cwd 影响），升级时复制旧 `data` 目录即可 |
+| **wheel 单端口模式（推荐服务器生产/开发者）** | 仅 1 个 Python 进程 `teacher-desk`，默认端口 `8001`；内嵌 `app/static/web` 与 `app/static/parent` | 教师端 `http://<主机>:8001/`；家长端 `http://<主机>:8001/parent/`；API 文档 `http://<主机>:8001/docs` | 安装 wheel 即可运行，运行机**不需要 Node.js**，无需单独启动前端；`/`、`/parent/` 与 `/api` 同源，无跨域问题 |
 | **源码树单端口模式** | `python run.py`（默认 8001） | 取决于 `app/static/` 是否已放置内嵌产物：有 `web/index.html` 时 `/` 返回教师端 HTML，有 `parent/index.html` 时挂载 `/parent/`；没有时 `GET /` 返回 JSON，未挂载 `/parent/` 时访问 `/parent/...` 返回 JSON 404 | 在源码仓库快速起后端 API 或体验内嵌页面。注意普通 `npm run build` 只产出 `apps/*/dist`，不会自动复制进 `app/static/` |
 | **Nginx 独立静态托管双 dist** | Nginx 托管教师端 dist（`/`）与家长端 dist（`/parent/`）+ 后端 API（仅 API 或正常 FastAPI）`8001` | 教师端 `https://<域名>/`；家长端 `https://<域名>/parent/` | 静态资源由 Nginx 直接服务，适合已有 Nginx 运维体系的团队；家长端需以 `VITE_APP_BASE=/parent/` 构建 |
 | **Nginx 全量反代到 wheel 单端口（最省心的正式生产）** | Nginx（80/443，终结 HTTPS）→ `127.0.0.1:8001`（`teacher-desk` 单端口） | 教师端 `https://<域名>/`；家长端 `https://<域名>/parent/` | 推荐公网正式部署。Nginx 只管 TLS、安全头、上传大小与限流，路由与静态托管全交给后端，无路径前缀一致性问题 |
@@ -1021,7 +1022,7 @@ python -m pytest tests -q --junitxml=junit-backend.xml --cov=app --cov-report=xm
 ```bash
 # 在仓库根目录构建并验收（完整构建说明见 packages-and-acceptance.md）：
 python tools/build_release.py
-python tools/verify_package.py --zip release-dist/teacher-desk-2.0.0-acceptance.zip --report release-dist/acceptance-report.json
+python tools/verify_package.py --zip release-dist/teacher-desk-2.0.1-acceptance.zip --report release-dist/acceptance-report.json
 
 # 或者在只有验收 zip、没有任何项目源码的验收机上，解压后在解压目录运行：
 python verify.py --bundle-dir .

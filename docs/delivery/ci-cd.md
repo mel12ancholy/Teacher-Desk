@@ -19,13 +19,13 @@
 | `name` | `CI` | `Release` |
 | 触发方式 | `push` 到 `main` 分支、`pull_request`（任意目标分支）、手动 `workflow_dispatch` | `push` 匹配 `v*` 的 tag、手动 `workflow_dispatch`（必填字符串输入 `tag`） |
 | 是否因 tag push 触发 | **否**（`push.branches` 只写 `['main']`，不含 tags） | **是**（`push.tags: ['v*']`；`v2.0.0` 等以 `v` 开头的 tag 都会触发，格式合法性在 job 内进一步严检） |
-| jobs 及依赖 | `backend` 与 `frontend` 并行；`package` `needs: [backend, frontend]` | `build` 先跑；`publish` `needs: build` |
+| jobs 及依赖 | `backend` 与 `frontend` 并行；`package` `needs: [backend, frontend]` | `build`（Linux）先跑；`portable`（Windows）`needs: build`；`publish`（Linux）`needs: [build, portable]` |
 | 顶层 `permissions` | `{ contents: read }` | `{ contents: read }` |
-| job 级 `permissions` | 无 job 级覆盖（三个 job 都继承顶层 `contents: read`） | `build` 显式 `{ contents: read }`；`publish` 为 `{ contents: write }`（**全仓两个 workflow 中唯一出现 `contents: write` 的位置**） |
+| job 级 `permissions` | 无 job 级覆盖（三个 job 都继承顶层 `contents: read`） | `build` 与 `portable` 均显式 `{ contents: read }`；`publish` 为 `{ contents: write }`（**全仓两个 workflow 中唯一出现 `contents: write` 的位置**） |
 | `concurrency` | 有：`group: ci-${{ github.ref }}`，`cancel-in-progress: true` | **无** `concurrency` 配置（不自动取消同 ref 正在跑的 Release） |
 | 全局 `env` | `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'` | `PYTHONUTF8: '1'`、`FORCE_COLOR: '0'`（相同） |
 | 是否引用 `secrets.` | 否（`tests/test_workflows.py` 断言每个 step 序列化后不含 `secrets.`） | 否（`tests/test_workflows.py` 断言整个 `release.yml` 文本不含 `secrets.`） |
-| 发布渠道 | 只上传 Actions artifacts（测试报告、覆盖率、验收报告、构建产物快照） | 上传中间 artifact `release-assets`，再由 `publish` 发布到 **GitHub Releases**（正式对外下载页） |
+| 发布渠道 | 只上传 Actions artifacts（测试报告、覆盖率、验收报告、构建产物快照） | 上传两个内部交接 artifact（`release-assets` 与 `release-portable`），再由 `publish` 按白名单把 **3 个面向普通用户的文件**（Windows 便携 zip、公共 `SHA256SUMS.txt`、验收报告 `acceptance-report.json`）发布到 **GitHub Releases** |
 | 是否发布 PyPI / npm registry | 否 | 否 |
 
 `permissions` 与 `secrets.` 引用、上传步骤 `if` 条件等约束由 `tests/test_workflows.py` 静态断言把关，而 `tests/test_workflows.py` 本身是 `unittest.TestCase`，会被后端 `pytest tests` 自动收集执行，因此这些规则在每次 CI 后端测试和 Release 后端测试里都会被强制校验（也可不经过 pytest 单独运行，见第 7 节）。
@@ -241,10 +241,10 @@ env:
 
 在 GitHub 网页或通过 `gh run download` 下载任何 Actions artifact（如 `release-dist`、`release-assets`、`acceptance-report`）时：
 
-- 你拿到的会是一个以 **artifact 名命名的外层 zip**（例如 `release-dist.zip`、`release-assets.zip`）。这是 `upload-artifact@v4` 的上传存储格式，属于 GitHub 平台传输封装。
-- 把外层 zip 解压后，里面的文件才是你上传时的原始文件——例如解压 `release-dist.zip` 后会看到原始的 `teacher-desk-2.0.0-acceptance.zip`、`.whl`、`.tgz` 等；解压 `release-assets.zip` 后会看到平铺的 7 个文件。
+- 你拿到的会是一个以 **artifact 名命名的外层 zip**（例如 `release-dist.zip`、`release-assets.zip`、`release-portable.zip`）。这是 `upload-artifact@v4` 的上传存储格式，属于 GitHub 平台传输封装。
+- 把外层 zip 解压后，里面的文件才是你上传时的原始文件——例如解压 `release-dist.zip` 后会看到原始的 `teacher-desk-2.0.1-acceptance.zip`、`.whl`、`.tgz` 等；解压 `release-assets.zip` 后会看到内部交接用的 7 个平铺文件；解压 `release-portable.zip` 后会看到 1 个 `teacher-desk-2.0.1-win-x64-portable.zip`。
 - **外层 zip 不会修改内部文件的任何字节**，因此内部 `.zip`/`.whl`/`.tgz` 的 SHA-256 与构建时 `SHA256SUMS.txt` 完全一致，照常校验即可。
-- 而在 **GitHub Releases 发布页**（`https://github.com/<owner>/<repo>/releases/tag/v...`）的 Assets 列表里下载的附件，是 `publish` job 用 `gh release upload` 直接上传的原始文件（`teacher_desk-2.0.0-py3-none-any.whl`、`teacher-desk-web-2.0.0.tgz`、`teacher-desk-2.0.0-acceptance.zip` 等），**没有外层 zip 套娃**，点击即得原文件。
+- 而在 **GitHub Releases 发布页**（`https://github.com/<owner>/<repo>/releases/tag/v...`）的 Assets 列表里下载的附件，是 `publish` job 用 `gh release upload` 直接上传的原始文件——自 `2.0.1` 起公开页面固定只有 **3 个文件**：`teacher-desk-<版本>-win-x64-portable.zip`、公共 `SHA256SUMS.txt`、`acceptance-report.json`（`.whl`、`.tgz`、内部验收 zip 与 `manifest.json` 只作内部构建/交接，不再公开）。点击即得原文件，**没有外层 zip 套娃**。
 
 ---
 
@@ -259,10 +259,12 @@ env:
 | `frontend-test-results` | CI / `frontend` | `${{ always() }}` | `ignore` | `junit-frontend.xml`、`coverage/` | Vitest JUnit XML；覆盖率目录内容（`index.html`、`coverage-summary.json`、`coverage-final.json` 等） | Vitest 运行并生成报告后（无论通过/失败）；若更早步骤失败导致文件未生成则跳过不建 artifact |
 | `acceptance-report` | CI / `package` | `${{ always() }}` | `ignore` | `release-dist/acceptance-report.json`、`release-dist/acceptance-failure-logs/` | 验收 JSON 报告；失败时经脱敏的日志目录副本 | `verify_package.py` 运行并写出报告后；仅失败时附带 `acceptance-failure-logs/`。若在 `build_release.py` 阶段已失败则两者都不存在（不生成该 artifact） |
 | `release-dist` | CI / `package` | `${{ success() }}` | 未指定（默认 `warn`） | `release-dist/` | 完整 `release-dist/` 目录内容：4 个包文件（平铺）、`packages/`、`acceptance/`、顶层 `SHA256SUMS.txt`、`manifest.json`、`README.md`、`acceptance-report.json` | **仅当 `build_release.py` 和 `verify_package.py` 都成功**时上传 |
-| `release-assets` | Release / `build` | 未写 `if`（默认前置全成功才执行，即隐式 `success()`） | **`error`** | `release-dist/upload/` | **严格平铺的 7 个文件**：1 whl + 2 tgz + 1 zip + `SHA256SUMS.txt` + `manifest.json` + `acceptance-report.json` | 仅当 `build` job 中校验、测试、打包、黑盒验收、staging 与自检全部成功时上传；若 `upload/` 为空直接报错使 job 失败 |
+| `release-assets`（内部交接用） | Release / `build` | 未写 `if`（默认前置全成功才执行，即隐式 `success()`） | **`error`** | `release-dist/upload/` | **严格平铺的内部 7 文件**：1 whl + 2 tgz + 1 内部验收 zip + 内部 `SHA256SUMS.txt` + `manifest.json` + `acceptance-report.json` | 仅当 `build` job 校验、测试、打包、黑盒验收、staging 与自检全部成功时上传；`publish` 只从中取用 `acceptance-report.json`（审计需要核对 `manifest.json` `git_sha` 时也可下载它） |
+| `release-portable` | Release / `portable` | 未写 `if`（隐式 `success()`） | **`error`** | `release-portable-upload/` | 单个 `teacher-desk-<version>-win-x64-portable.zip` | `portable` job 构建、6 步便携黑盒验收与 staging 断言全过后上传；由 `publish` 下载到 `upload/` 作为公开主附件 |
+| `portable-failure-logs` | Release / `portable` | `${{ failure() }}` | `ignore` | `release-dist/portable-acceptance-report.json`、`release-dist/portable-failure-logs/` | 便携验收报告 JSON（若已生成）与脱敏后的 `.bat` 运行日志 | 当 `portable` job 前置步骤失败且文件存在时生成；若在便携验收之前失败（如 pip/npm 安装失败），按 `ignore` 跳过不生成 |
 | `release-failure-logs` | Release / `build` | `${{ failure() }}` | `ignore` | `release-dist/acceptance-report.json`、`release-dist/acceptance-failure-logs/` | 验收报告 JSON（若已生成）与失败日志目录 | 当 `build` job 前置某步骤失败（进入失败状态）且上述文件存在时；若在黑盒验收之前（如 pytest 或前端检查）就失败，文件不存在，按 `ignore` 跳过不生成该 artifact |
 
-`Release` 的 `publish` job 本身**不调用** `upload-artifact` / `download-artifact` 上传新 artifact，它只做 `download-artifact` 下载 `release-assets` 并用 `gh release` 发到 GitHub Release。GitHub Release 页面上的 7 个 Assets 不是 Actions artifact，而是仓库 Release 附件（不受 Actions artifact 保留期自动过期删除影响，除非手动删 Release 或附件）。
+`Release` 的 `publish` job 本身**不上传**新 artifact（不调用 `upload-artifact`），只调用两次 `download-artifact` 分别把 `release-assets` 下载到 `internal-assets/`、把 `release-portable` 下载到 `upload/`，再筛选白名单并用 `gh release` 发到 GitHub Release。GitHub Release 页面上的 3 个公开 Assets 不是 Actions artifact，而是仓库 Release 附件（不受 Actions artifact 保留期自动过期删除影响，除非手动删除或被后续重跑的 `publish` 按白名单清理）。
 
 ### 3.2 `if` 状态函数与默认行为
 
@@ -281,7 +283,7 @@ GitHub Actions 的 step/job 条件规则中有几条容易踩坑：
 - **`if-no-files-found` 三个取值**：
   - `warn`（默认）：文件缺失时打 warning 并继续（若一个文件都没匹配到，则不创建 artifact）；
   - `ignore`：完全静默跳过缺失（打提示日志），匹配不到任何文件时不创建 artifact，不让上传步骤自身失败——用于可选的失败日志/早期失败也可能缺失的报告；
-  - `error`：找不到匹配文件直接报 error 使步骤（进而 job）失败——用于 Release `release-assets` 这种“绝不能把空产物送去发布”的场景。
+  - `error`：找不到匹配文件直接报 error 使步骤（进而 job）失败——用于 Release `release-assets` 与 `release-portable` 这种“绝不能把空产物送去发布”的场景。
 
 ### 3.3 Artifact 保留期与过期后去哪找产物
 
@@ -291,8 +293,8 @@ GitHub Actions 的 step/job 条件规则中有几条容易踩坑：
   - 组织/企业策略可以设置最大上限封顶（即使仓库想设更长也不能超过组织上限）。
 - 实践含义：
   - `backend-test-results-*`、`frontend-test-results`、`acceptance-report`、`release-dist` 都是**有时效的 CI 过程产物**（到期自动删除，不保证长期留存）。
-  - 要下载某次 Release 的正式安装包，应去 **GitHub Releases 页面**（`https://github.com/<owner>/<repo>/releases`）下载对应 tag 的 7 个 Assets——它们不随 Actions artifact 保留期过期，长期可用（除非你手动删除该 Release 或附件）。
-  - `release-assets` artifact 的定位是 `build` 与 `publish` 两个独立 runner 之间的交接媒介（外加发布后短期排查构建批次），不需要把它当成长期归档渠道；`release-assets` 下载解压后的 7 个文件与 Release 页面上的 7 个附件字节一致（`publish` 在 `upload/` 目录里执行 `sha256sum -c` 后原样 `gh release upload ./*` 上传）。
+  - 要下载某次 Release 的正式安装包，应去 **GitHub Releases 页面**（`https://github.com/<owner>/<repo>/releases`）下载对应 tag 的 **3 个 Assets**（Windows 绿色免安装 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`）——它们不随 Actions artifact 保留期过期，长期可用（除非手动删除该 Release/附件，或重跑 `publish` 按白名单清理）。
+  - `release-assets` 与 `release-portable` 两个 artifact 的定位分别是 `build → publish`、`portable → publish` 跨 runner 交接媒介（外加发布后短期审计/排错，例如下载 `release-assets` 内的 `manifest.json` 核对 `git_sha`），不需要当成长期归档渠道。注意：**`release-assets` 里的 7 个文件不再原样出现在 Release 页面**（`publish` 只取其中的 `acceptance-report.json`，并重新生成只覆盖 2 个公开文件的 `SHA256SUMS.txt`）。
 - **没有用 test-reporter 类 Action**：
   - 流水线没有使用 `dorny/test-reporter`、`EnricoMi/publish-unit-test-result-action` 或 Codecov 等第三方报告 Action（这也符合“不依赖 `secrets.`、不向外发 token”的原则）。
   - `junit-backend.xml` 和 `junit-frontend.xml` 以普通文件形式存放在对应 artifact 中，下载后用文本编辑器、IDE 测试查看器或本地 JUnit 查看工具打开；后端 `coverage-backend.xml` 同理。
@@ -330,7 +332,7 @@ env:
   - `tag` 输入框为必填（`required: true`），类型 `string`（注意 GitHub 表单里填的 `tag` 在表达式中是字符串 `inputs.tag`）；
   - 还必须选择从哪个 ref 运行 workflow（页面顶部 `Use workflow from` 下拉框，或 `gh workflow run release.yml --ref main` 的 `--ref`）：
     - **workflow YAML 的定义来源**是你选择的这个 `--ref`（例如 `--ref main` 就用 `main` 上的 `.github/workflows/release.yml`）；
-    - **实际 checkout 构建的代码来源**是 `build` job 里指定的 `ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}`，即 `inputs.tag`。
+    - **实际 checkout 构建与发布的代码来源**：`build`、`portable`、`publish` 三个 job 的 `actions/checkout` 都指定了 `ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}`，dispatch 时统一 checkout `inputs.tag`。
     - 所以你可以用 `main` 上最新的 workflow 定义去给远端已存在的 `v2.0.0` tag 重新构建/补传资产——读到的源码与 `pyproject.toml` 版本是 tag 上的 `2.0.0`，不受 `main` 后来升到 `2.1.0` 的影响。**前提是 `inputs.tag` 指定的 tag 必须在远端 GitHub 仓库已经存在**，否则 `actions/checkout` 拉取 `ref: <tag>` 直接失败（见下文安全保证）。
 - 顶层 `permissions: contents: read` 与 CI 相同，`env` 也相同；无 `concurrency` 块。
 
@@ -348,7 +350,7 @@ env:
    - 利用 GitHub 表达式常用的三元模拟写法 `(cond && A) || B`：当 `cond` 为真且 `A` 为非空字符串（truthy）时结果为 `A`，否则结果为 `B`。
      - `workflow_dispatch` 且 `inputs.tag` 非空（`required: true`）→ checkout `inputs.tag`（例如 `v2.0.0`）。
      - `push` tag 事件（`github.event_name == 'push'`）→ 前一项为 false，取 `github.ref`，即 `refs/tags/v2.0.0`。
-   - **安全保证**：若 `workflow_dispatch` 填了一个远端根本不存在的 tag（例如手滑写成 `v2.0.0` 但只存在于你本地），checkout 在 `build` 第一步就报错失败，后续测试/打包/`publish` 全部不会执行——不会出现“拿 `main` HEAD 代码打包却贴上旧 tag 标签”或“`gh release create` 自动在默认分支 HEAD 上新建错 tag”的事故。
+   - **安全保证**：若 `workflow_dispatch` 填了一个远端根本不存在的 tag（例如手滑写成 `v2.0.0` 但只存在于你本地），checkout 在 `build`（以及后续 `portable`/`publish`）第一步就会报错失败；`build` 失败后 `needs` 它的 `portable` 与 `publish` 全部被跳过——不会出现“拿 `main` HEAD 代码打包却贴上旧 tag 标签”或“`gh release create` 自动在默认分支 HEAD 上新建错 tag”的事故。
 2. **`actions/setup-python@v5`**：`python-version: '3.11'`，`cache: pip`。
 3. **`actions/setup-node@v4`**：`node-version: '22'`，`cache: npm`。
 4. **`Install dependencies`**（单个 bash `run` 块，`bash -e` 首错即停）：
@@ -407,7 +409,7 @@ env:
    - 与 CI `package` job 完全一致：不传 `--zip`，由 `verify_package.py` 自动定位 `release-dist/` 中唯一验收 zip（无版本号字面量硬编码，bump 版本无需改 workflow）。
 
    与 CI 完全相同的命令（不传 `--zip`，自动定位唯一验收 zip，bump 版本无需改动）。通过后 `release-dist/acceptance-report.json` 里 `success` 为 `true`、`summary` 为 `total: 7, passed: 7, failed: 0`。
-10. **`Stage flat release upload directory`**（bash `run` 块）：
+10. **`Stage flat release upload directory`**（bash `run` 块；**仅供内部交接 artifact `release-assets` 使用，不是直接对外 Release 附件目录**）：
 
     ```bash
     mkdir -p release-dist/upload
@@ -423,7 +425,7 @@ env:
     - `uses: actions/upload-artifact@v4`（**未写 `if`** → 默认 `success()`，只有前面所有步骤成功才执行）
     - `name: release-assets`
     - `if-no-files-found: error`（`upload/` 若意外为空，上传步骤直接失败，绝不放行空包给 `publish`）
-    - `path: release-dist/upload/`（末尾带 `/` 目录形式 → 上传的是 `upload/` 目录里的内容，所以 artifact 根就是这 7 个平铺文件，没有多一层 `release-dist/upload/` 嵌套目录）。
+    - `path: release-dist/upload/`（末尾带 `/` 目录形式 → 上传的是 `upload/` 目录里的内容，所以 artifact 根就是这 7 个内部平铺文件，没有多一层 `release-dist/upload/` 嵌套目录）。这 7 个文件只用于 `build → publish` 交接（`publish` 实际只取其中的 `acceptance-report.json`）与 `git_sha` 审计核对。
 12. **`Upload acceptance report on failure`**：
     - `if: ${{ failure() }}`
     - `uses: actions/upload-artifact@v4`
@@ -431,68 +433,118 @@ env:
     - `path`：`release-dist/acceptance-report.json` 与 `release-dist/acceptance-failure-logs/`。
     - 当 `build` 在前述任一步骤失败时运行；如果失败发生在黑盒验收之前（报告和失败日志目录都还没生成），按 `ignore` 跳过且不创建空 artifact（此时去 job 日志看失败步骤输出即可）。
 
-### 4.3 `publish` job（最小写权限与幂等发布）
+### 4.3 `portable` job（Windows 绿色免安装 zip 构建与黑盒验收）
 
-`publish` 显示名 `Publish GitHub Release`，`needs: build`，`runs-on: ubuntu-latest`，`permissions: { contents: write }`。
+`portable` 显示名 `Build and verify Windows portable zip`，`needs: build`，`runs-on: windows-latest`，job 级 `permissions: { contents: read }`。
 
-- **`needs: build` 保证了什么**：只有 `build` 完整成功（版本/tag 校验、后端 pytest 及 55% 覆盖率线、前端 i18n/类型/覆盖率/构建、打包、黑盒验收 7 步全过、staging `sha256sum -c` 全 OK）后 `publish` 才会运行；`build` 失败或被跳过，`publish` 不会执行。
-- **job 级 `permissions` 是覆盖而非合并**：job 里写了 `permissions: { contents: write }` 后，该 job 的 `GITHUB_TOKEN` 只拥有 `contents: write` 这一项权限，其余未列出的权限（如 `issues`、`pull-requests`、`actions`、`packages` 等）全部降为 `none`。这正是最小权限隔离的目的——这个有写权限的 token 只接触已验收的二进制附件和 `gh release` 命令。
-- `tests/test_workflows.py` 断言：`publish` 的 `needs` 等于 `"build"`，`publish.permissions == {"contents": "write"}`，`jobs` 集合恰好是 `{"build", "publish"}`，且 `jobs` 中 `contents: write` 的 job 列表恰好只有 `["publish"]`（顶层 `permissions` 也为 `contents: read`）。
+- **为什么要独立 Windows job**：便携包内置的是 Windows x64 的 CPython 3.11 运行时（`python.exe`、`python311.dll`、`.pyd` 与预编译依赖），必须在 Windows x64 runner 上组装与实测；放在 `needs: build` 之后可避免在 Linux 版本/tag/测试未过门时白白消耗 Windows runner 分钟数。
+- **`needs: build` 的边界**：`portable` 在**另一台全新 Windows runner** 上独立执行 `build_release.py` 与 `build_portable.py`，不复用 Linux `build` 的磁盘文件。两台 runner 各自打包产生的 zip 时间戳、wheel/tgz/zip 哈希彼此不同，**不要跨 job 比 zip/wheel 哈希判断源码是否一致**；核对源码来源看同一 checkout 的 tag commit SHA（以及内部 `release-assets` 中 `manifest.json` 的 `git_sha`）。
+- `tests/test_workflows.py` 断言：`portable.needs == "build"`、`portable.permissions == {"contents": "read"}`、`runs-on == "windows-latest"`，且 `python-version` 为 `'3.11'`。
 
 步骤依次如下：
 
-1. **`actions/checkout@v4`**（不带 `ref` 参数）：
-   - tag push 时 checkout 该 tag 对应的提交；`workflow_dispatch` 时 checkout dispatch 所选 ref（如 `main`）。
-   - 这里 checkout 的主要作用是把当前工作目录初始化为带有 `origin` remote 的 git 仓库：`gh` CLI 在未显式传 `--repo` / `GH_REPO` 时靠当前目录的 git remote 推断目标仓库 `<owner>/<repo>`。`publish` 的后续步骤并不执行 checkout 出来的任何代码。
-2. **`actions/download-artifact@v4`（下载 `release-assets`）**：
-   ```yaml
-   with:
-     name: release-assets
-     path: upload
+1. **`actions/checkout@v4`**（`ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}`，与 `build` 相同，确保 checkout 的是目标 tag 代码）。
+2. **`actions/setup-python@v5`**：`python-version: '3.11'`，`cache: pip`（`build_portable.py` 严格要求构建机为 Python 3.11，因为需要匹配 `python311.dll` 与标准库布局）。
+3. **`actions/setup-node@v4`**：`node-version: '22'`，`cache: npm`。
+4. **`Install dependencies`**（Windows 默认 shell `pwsh`）：
+
+   ```powershell
+   python -m pip install -e ".[dev]"
+   npm ci
    ```
-   - 只下载名为 `release-assets` 的这一个 artifact（不是 `pattern` 通配下载全部），放到 runner 工作区的 `upload/` 子目录下。
-   - 因为上传时 `path` 是 `release-dist/upload/`（目录内容在 artifact 根），下载到 `path: upload` 后，7 个文件直接平铺在 `upload/` 根下：`upload/teacher_desk-...whl`、`upload/*.tgz`、`upload/*.zip`、`upload/SHA256SUMS.txt`、`upload/manifest.json`、`upload/acceptance-report.json`。
-   - 注意 `publish` 运行在与 `build` **不同的全新 runner 虚拟机**上，所以这里通过 Actions artifact 传递文件并再次校验哈希是必要的，不能靠共享磁盘。
-3. **`Verify SHA256 checksums`**：
-   - `working-directory: upload`，`run: sha256sum -c SHA256SUMS.txt`
-   - 在 `upload/` 目录内对顶层 `SHA256SUMS.txt` 的 5 个条目逐一核对 SHA-256。全部 `OK` 才继续；任何不一致使本步非零退出，`publish` 失败、不会碰 GitHub Release。
-   - 这一步把“构建机打包后的自检”和“跨 job 传输到发布机后的再自检”串成了完整校验链。
-4. **`Create or update GitHub Release (idempotent)`**：
-   - `working-directory: upload`（在 `upload/` 目录执行，`./*` 正好就是 7 个待传文件）
+
+5. **`Build Windows portable zip`**：
+
+   ```bash
+   python tools/build_portable.py
+   ```
+
+   - 内部先运行 `tools/build_release.py`（在 Windows runner 上重新构建前端与 wheel，清空并生成 `release-dist/`），再把 `sys.base_prefix` 下的 Python 3.11 运行时复制到临时 staging 的 `TeacherDesk/runtime/`，用 `python311._pth` 把 `sys.path` 锁定在 `runtime/` 内，并用 `pip install --target runtime/Lib/site-packages` 安装 wheel 及全部运行依赖。
+   - 同时生成纯 ASCII、CRLF 换行的 `Start Teacher Desk.bat` 与 UTF-8 BOM 编码的 `使用说明.txt`，压缩成 `release-dist/teacher-desk-2.0.1-win-x64-portable.zip`（版本号自动读 `pyproject.toml`）。标准库中的 `ensurepip`（内含捆绑 pip/setuptools `.whl`）、`venv`（内含嵌套 `python.exe`）以及测试/`__pycache__` 等目录均被排除，保证包内没有任何 `.whl`，也没有预建 `data/` 目录或 `.env`。
+6. **`Black-box verify Windows portable zip`**：
+
+   ```bash
+   python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+   ```
+
+   - 使用 CI 同款命令，不传 `--zip`，自动定位 `release-dist/` 下唯一的 `teacher-desk-*-win-x64-portable.zip`。
+   - 6 步黑盒检查（首败短路）：`archive_layout`（单 `TeacherDesk/` 根、含启动脚本与运行时、无 `.whl`、无预建 `data/`）→ `runtime_isolation`（PATH 仅 `System32` 与 Windows 根目录，无 Python/Node/venv，`sys.prefix` 与 `sys.path` 全在包内 `runtime`）→ `bat_boot_health`（用 `cmd.exe /c call "<bat>" <port>` 在包外 cwd 启动真实 `.bat`，90 秒内 `/health` 200）→ `http_spa_auth`（admin/teacher1 登录、7 个 admin 接口 200、`teacher1` 访问 `/api/users` 403、`/openapi.json` 200、教师端 4 页与家长端 `/parent/` 3 页 HTML 及资产全 200 且家长端资源前缀正确、未知 API 返回 JSON 404）→ `sqlite_data_files`（`data/ddclass.db` 与 `data/.env` 生成、`SECRET_KEY` ≥32 字符、SQLite 只读连接表数 ≥20 且初始用户存在、包外无 `.env`/`.db` 泄漏）→ `restart_persistence`（杀掉进程树确认端口释放后二次启动，`data/.env` 的 `SECRET_KEY` 完全不变且 admin 登录与 `/api/auth/me` 正常）。
+   - 报告写入 `release-dist/portable-acceptance-report.json`（含 `success`、`summary` 计数与 6 个 check 明细；`SECRET_KEY`、密码和 JWT 均经脱敏）。验收在系统临时目录解压运行，成功且未传 `--keep-work-dir` 时自动清理工作目录；**该报告只作 CI 门禁与排错，不上传到 GitHub Release 公开附件页**（Release 页面公开的是 Linux `build` 的 `acceptance-report.json`）。
+7. **`Stage portable upload directory`**（显式 `shell: bash`，使用 runner 自带 Git Bash）：
+
+   ```bash
+   set -euo pipefail
+   mkdir -p release-portable-upload
+   cp release-dist/teacher-desk-*-win-x64-portable.zip release-portable-upload/
+   python -c "from pathlib import Path; z=sorted(Path('release-portable-upload').glob('*.zip')); assert len(z)==1, z; assert not list(Path('release-portable-upload').glob('*.whl'))"
+   ```
+
+   - 目录 `release-portable-upload/` 建在仓库工作区根（不在 `release-dist/` 下），只放 1 个便携 zip；Python 断言再次保证 zip 恰好 1 个且目录内无 `.whl`。
+8. **`Upload portable zip artifact`**：`uses: actions/upload-artifact@v4`（隐式 `success()`），`name: release-portable`，`if-no-files-found: error`，`path: release-portable-upload/`（artifact 根即单个 zip 文件）。
+9. **`Upload portable verification failure logs`**：`if: ${{ failure() }}`，`name: portable-failure-logs`，`if-no-files-found: ignore`，`path` 为 `release-dist/portable-acceptance-report.json` 与 `release-dist/portable-failure-logs/`（后者由验收器在失败时把脱敏后的 `portable-bat.log` 复制到报告同级目录）。
+
+### 4.4 `publish` job（最小写权限、白名单收敛与幂等发布）
+
+`publish` 显示名 `Publish GitHub Release`，`needs: [build, portable]`，`runs-on: ubuntu-latest`，`permissions: { contents: write }`。
+
+- **`needs: [build, portable]` 保证了什么**：只有 Linux `build`（版本/tag 校验、pytest 与 55% 覆盖率线、前端 i18n/typecheck/coverage/build、内部打包、wheel 7 步黑盒验收）和 Windows `portable`（便携 zip 构建、6 步黑盒验收、staging 断言）**都成功**后，`publish` 才会运行。任一上游失败或被跳过，`publish` 均不执行，不会把未经完整验收的产物推到 Release 页。
+- **job 级 `permissions` 是覆盖而非合并**：`publish` 的 `GITHUB_TOKEN` 只有 `contents: write` 一项权限，其余未列出的权限全部降为 `none`。全仓 workflow 中 `contents: write` 只出现在 `publish` 这一处。
+- `tests/test_workflows.py` 断言：`publish.needs == ["build", "portable"]`，`publish.permissions == {"contents": "write"}`，`jobs` 集合恰好是 `{"build", "portable", "publish"}`，且拥有 `contents: write` 的 job 列表恰好只有 `["publish"]`。
+
+步骤依次如下：
+
+1. **`actions/checkout@v4`**（带 `ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}`）：
+   - 三个 job 都显式 checkout 同一个目标 tag。`publish` checkout 有两个用途：一是让 `gh` CLI 从当前目录的 git remote 推断目标仓库 `<owner>/<repo>`；二是第 4 步需要导入 checkout 出来的 `tools/build_release.py` 中的纯标准库函数 `build_sha256sums_text`。
+2. **`Download internal acceptance outputs`**（`actions/download-artifact@v4`）：
+   - 下载 `name: release-assets` 到 `path: internal-assets`。
+   - `internal-assets/` 里有内部 7 文件（whl、2 tgz、验收 zip、`SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json`），**它们不会直接全部上传 Release**：`publish` 只从中复制 `acceptance-report.json` 一份。
+3. **`Download verified Windows portable zip`**（`actions/download-artifact@v4`）：
+   - 下载 `name: release-portable` 到 `path: upload`。
+   - 下载后 `upload/` 里只有 1 个文件：`teacher-desk-<版本>-win-x64-portable.zip`。该 `upload/` 目录就是最终公开上传目录。
+4. **`Stage public release assets (allowlist only)`**（ubuntu 自带 Python，env 设 `PYTHONPATH: ${{ github.workspace }}`）：
+   - 执行 `cp internal-assets/acceptance-report.json upload/acceptance-report.json`，再运行内嵌 Python：
+     - 收集 `upload/` 下除 `SHA256SUMS.txt` 外的全部文件字节，断言**恰好 2 个条目**（1 个 `*-win-x64-portable.zip` + `acceptance-report.json`）；
+     - 调用 `tools.build_release.build_sha256sums_text(entries)` 并用 `write_bytes(...encode("utf-8"))` **重新生成公共 `upload/SHA256SUMS.txt`**（显式 LF 字节写入，不走文本模式换行转换，即使将来换到 Windows 跑 staging 也不会产生 CRLF）。
+   - 注意区分两个 `SHA256SUMS.txt`：`internal-assets/SHA256SUMS.txt` 是本地/内部构建清单（覆盖 5 个内部文件），而 Release 页面上的公共 `upload/SHA256SUMS.txt` **只覆盖 2 个文件**（便携 zip 与 `acceptance-report.json`），排除清单自身。普通用户只下载便携 zip 时也可在 `SHA256SUMS.txt` 中找到该 zip 的哈希单独比对。
+5. **`Generate public release notes`**（ubuntu 自带 Python，env 传入 `RELEASE_TAG` 与 `REPO_URL`）：
+   - 生成面向普通用户的中文 `release-notes.md` 到**工作区根目录**（`Path("release-notes.md")`，**不在 `upload/` 内**，因此绝不会被当成附件上传）。
+   - notes 内容固定包含：绿色免安装版说明（无需 Python/Node/数据库）、3 个附件各自用途、Windows 10/11 解压与双击 `Start Teacher Desk.bat` 步骤（说明纯英文窗口提示为兼容性设计）、`http://localhost:8001/` 与 `/parent/` 入口、自定义端口 `"Start Teacher Desk.bat" 8002`、初始账号与改密提醒、`data` 目录数据保存/备份/升级方式、CHANGELOG 链接。
+6. **`Verify SHA256 checksums`**：
+   - `working-directory: upload`，`run: sha256sum -c SHA256SUMS.txt`。
+   - 输出应为 **2 行 `OK`**（便携 zip 与 `acceptance-report.json`），全部通过才继续，验证跨 runner 下载与公共清单自洽。
+7. **`Create or update GitHub Release (idempotent, public allowlist)`**：
+   - `working-directory: upload`
    - env：
-     - `GH_TOKEN: ${{ github.token }}`（传给 GitHub CLI `gh` 的认证令牌；`github.token` 是平台自动为当前 job 生成的临时 `GITHUB_TOKEN`，不需要预先在仓库 Settings → Secrets 里配置任何 secret）
+     - `GH_TOKEN: ${{ github.token }}`（平台自动生成的临时安装令牌，只在本 job 生命周期有效，不需要仓库 Secrets）
      - `TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}`
+     - `NOTES_FILE: ${{ github.workspace }}/release-notes.md`（绝对路径，不受 `working-directory: upload` 影响）
    - 脚本：
 
      ```bash
      if gh release view "$TAG" >/dev/null 2>&1; then
-       echo "Release $TAG exists; uploading assets with --clobber"
+       echo "Release $TAG exists; preserving existing title/notes, reconciling assets"
      else
-       gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes
+       gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"
      fi
+     gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
+       if [ -n "$name" ] && [ ! -f "$name" ]; then
+         echo "Removing non-public release asset: $name"
+         gh release delete-asset "$TAG" "$name" --yes
+       fi
+     done
      gh release upload "$TAG" ./* --clobber
      ```
 
-   逐行设计理由：
+   逐段设计理由与运维注意点：
 
-   - `gh release view "$TAG" >/dev/null 2>&1`：查询 tag `$TAG` 是否已有对应 GitHub Release 对象，stdout/stderr 重定向丢弃，只看退出码（存在为 0，不存在为非 0）。
-   - **Release 不存在 → 创建**：`gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes`
-     - 标题设为 `Teacher Desk <TAG>`（例如 `Teacher Desk v2.0.0`）。
-     - `--generate-notes` 让 GitHub 根据自上一个 tag 以来的提交与已合并 PR 自动生成 Release Notes（写入 Release 描述）。
-     - **`create` 命令不带任何附件参数**：先只创建 Release 对象与说明，再统一上传附件——便于失败恢复（附件传一半失败时 Release 对象与 notes 已经就绪，重跑只补传附件即可）。
-     - `TAG` 对应的 tag 此时必定已经存在于远端仓库（tag push 触发时本来就是远端 tag 推送；dispatch 时第 4.2 节第 1 步 `checkout ref: inputs.tag` 已成功拉取该 tag 证明远端存在），所以 `gh release create` 会关联这个已存在 tag，不会意外去默认分支新建 tag。
-     - 注意脚本里**没有**给 `gh release create` 加 `--prerelease` 标志：即使 tag 是 `v2.1.0-rc.1` 预发布版，`gh release create` 默认也会按正式 Release（Latest/非 prerelease 标记视 GitHub 规则而定）创建。发布预发布版后如需标记为 Pre-release，请在 GitHub Release 页面手动编辑勾选 Pre-release，或用 `gh release edit "$TAG" --prerelease` 修改（详见[版本管理与发布](./versioning-and-releases.md)）。
-   - **Release 已存在 → 保留已有说明与标题**：只打印 `Release <TAG> exists; uploading assets with --clobber`，跳过 `create`。
-     - 不会重新跑 `--generate-notes`，因此**不会覆盖你在 GitHub 网页上手工润色过的 Release Notes**，也不会因为 `main` 后来合并了新 PR 而把新 PR 误算进旧 tag 的 notes。
-     - 副作用同样要记住：`--generate-notes` 只在首次 create 那一刻执行一次。如果首次创建后你又合并了标记该里程碑的 PR、或重跑了 workflow，notes **不会自动刷新**；需要更新请手动在网页编辑，或执行 `gh release edit "$TAG" --generate-notes`（谨慎使用，会替换当前 notes）。
-   - **统一上传附件**：`gh release upload "$TAG" ./* --clobber`
-     - `./*` 展开为 `upload/` 下所有非隐藏文件（正好 7 个：`*.whl`、`*.tgz`×2、`*.zip`、`SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json`）。
-     - `--clobber`：如果 Release 上已有同名附件，先删除同名旧附件再上传新文件，不会报 `HTTP 422: already_exists`。
-     - 幂等性：无论 Release 是刚 create 的还是原本就存在、无论跑几次 `publish`，执行后 Release 上这 7 个文件名的附件集合都是确定的最新一次内容，不会累积重复附件。
-     - **非原子替换提醒**：`gh release upload ./* --clobber` 是按文件逐个上传覆盖的，7 个文件全部传完之前不是原子事务。另外由于 zip 内嵌了 `build_time_utc`，每次重新构建的 zip 哈希都会变化，配套的 `manifest.json` 和 `SHA256SUMS.txt` 也会一起变。因此：
-       - 下载者应当**在同一批附件完整上传完成后**一次性下载这 7 个文件并运行 `sha256sum -c SHA256SUMS.txt`，不要混用上一次下载的旧 `SHA256SUMS.txt` 和新下载的 zip；
-       - 如果前一次 `publish` 在上传中途失败（7 个只传了一半），Release 上会暂时处于新旧附件混合状态——**此时只需重新运行 `publish`（或重新 dispatch 同一 tag）让 `--clobber` 把同一批次 7 个文件完整传齐并 `sha256sum -c` 全绿即可恢复一致**。
-     - `GH_TOKEN` 取自 `${{ github.token }}`：它是临时的安装级访问令牌（仅在当前 `publish` job 生命周期内有效，job 结束后立即失效），不是永久 PAT，也不会被打印到命令行参数里（通过环境变量传给 `gh` 子进程）。
+   - **Release 不存在 → 创建**：`gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"` 写入固定标题（如 `Teacher Desk v2.0.1`）与面向普通用户的中文 notes，**不使用 `--generate-notes`**（避免英文 commit 列表对普通用户造成干扰，也不依赖 GitHub 自动生成说明的格式）。`create` 不带附件参数，先建对象再统一处理附件，便于失败后原地重跑恢复。`gh release create` 未传 `--prerelease`，预发布 tag 如需标记 Pre-release 请发布后执行 `gh release edit "$TAG" --prerelease`。
+   - **Release 已存在 → 保留原标题与 notes**：只打印提示，不重新执行 `--notes-file` 覆盖。好处是你在网页上手工修改过的说明在重跑 `publish` 时不会被冲掉；代价是**修改仓库内 notes 生成逻辑或想刷新已存在 Release 的说明时，需手动执行 `gh release edit "$TAG" --notes-file release-notes.md`（在仓库根、未下载同名文件覆盖时）或在网页编辑**。若希望更新已存在 Release 的说明，不要在未确认覆盖风险时对包含人工修改的 Release 盲目执行。
+   - **白名单收敛（`delete-asset`）**：列出 Release 当前全部远端资产名，凡是不在 `upload/` 目录本地文件集合中的名字，一律 `gh release delete-asset "$TAG" "$name" --yes` 删除。
+     - 对从旧版 `release.yml` 迁移过来的 Release（例如曾含 `.whl`、`.tgz`、内部验收 zip、`manifest.json` 的 Release），重跑 `publish` 会自动把非白名单旧附件清掉，收敛为干净的 3 个公开附件。
+     - **副作用**：如果你在该 Release 页面手工上传过其它文件（如 PDF 手册、额外平台安装包），重跑 `publish` 也会把它们当作非白名单文件一并删除。手工补充的非白名单文件请放在文档说明链接指向的位置，不要放在该 workflow 管理的 Release 上。
+   - **统一上传附件**：`gh release upload "$TAG" ./* --clobber` 把 `upload/` 下的 3 个非隐藏文件（便携 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`）逐个覆盖上传。
+   - **非原子替换提醒**：`delete-asset` 与 `--clobber` 上传是按文件逐个执行的，不是原子事务；且每次重新构建 zip 字节与哈希都会变化。下载者应在 `publish` 完成（Release run 整体 success）后一次性下载同批文件校验，不要在 `publish` 执行中途下载。若上一次 `publish` 中途失败，重新运行 `publish`（Re-run failed jobs）即可按白名单收敛并补齐同一批 3 个文件。
+   - **不可变 Release（Immutable Releases）限制**：若仓库启用了 GitHub Immutable Releases，已发布 Release 的附件禁止覆盖或删除——`delete-asset` 与 `--clobber` 都会被平台拒绝（返回 403/422）。此时**不要强删重传**，应按不可变原则发布新的 PATCH 版本 tag。
 
 ---
 
@@ -527,26 +579,26 @@ env:
   - 因此把 `GITHUB_TOKEN` 限制到 `contents: read` 只禁止它调 REST API 改仓库内容/发 Release，**完全不阻碍**在同一 workflow run 内上传测试报告和下载 `release-assets`。
 - **写权限 `contents: write` 只出现在 `publish` job**（见下表对比）：
 
-| 维度 | `CI`（含 `backend`/`frontend`/`package`） | `Release` 的 `build` | `Release` 的 `publish` |
+| 维度 | `CI`（含 `backend`/`frontend`/`package`） | `Release` 的 `build` / `portable` | `Release` 的 `publish` |
 | --- | --- | --- | --- |
-| 触发事件 | `push` 到 `main`、`pull_request`（含 fork PR）、手动 dispatch | `push` tag `v*`、手动 dispatch | 仅 `needs: build` 成功后被调用（继承触发 Release 的事件，不直接响应 `pull_request`） |
+| 触发事件 | `push` 到 `main`、`pull_request`（含 fork PR）、手动 dispatch | `push` tag `v*`、手动 dispatch（`portable` 还要求 `build` 成功） | 仅 `needs: [build, portable]` 全部成功后被调用（继承触发 Release 的事件，不直接响应 `pull_request`） |
 | `GITHUB_TOKEN` 权限 | `contents: read` | `contents: read`（job 显式声明） | `contents: write`（job 显式声明，且仅此一项） |
-| 是否执行仓库源码构建脚本 / 测试 / pip / npm 代码 | **会**（pytest、vite build、build_release.py 等） | **会**（同上） | **不会**——只运行 `checkout`、`download-artifact`、平台自带 `sha256sum` 和 `gh release view/create/upload` |
-| 是否引用 `GH_TOKEN` / `github.token` | 不引用 | 不引用 | 仅在最后发布一步设 `GH_TOKEN: ${{ github.token }}` 供 `gh` 使用 |
-| fork PR 能否触达 | 能触达（但 token 只读、无 secrets） | **不能**（`release.yml` 无 `pull_request` 触发器） | **不能**（既不响应 PR，也只消费已通过验收的 `release-assets`） |
+| 是否执行仓库源码构建脚本 / 测试 / pip / npm 代码 | **会**（pytest、vite build、build_release.py 等） | **会**（`build` 跑测试与 `build_release.py`；`portable` 在 Windows 跑 `build_portable.py` 与 `verify_portable.py`） | **不跑测试、打包或安装依赖**——只运行 `checkout`、`download-artifact`、内嵌 Python（staging 步骤导入 checkout 的 `tools/build_release.py` 中纯标准库函数 `build_sha256sums_text` 生成公共哈希清单，以及生成 notes 文本）、平台自带 `sha256sum` 和 `gh release view/create/delete-asset/upload` |
+| 是否引用 `GH_TOKEN` / `github.token` | 不引用 | 不引用 | 仅在最后发布一步设 `GH_TOKEN: ${{ github.token }}` 供 `gh` 使用（notes 生成与 staging 步骤只有普通非密钥 env） |
+| fork PR 能否触达 | 能触达（但 token 只读、无 secrets） | **不能**（`release.yml` 无 `pull_request` 触发器） | **不能**（既不响应 PR，也只消费已通过验收的 `release-assets` 与 `release-portable`） |
 
-这套设计的核心思想是**“不可信代码运行的 job 一律无写权限；有写权限的 job 一律不执行仓库源码”**：
+这套设计的核心思想是**“不可信代码运行的构建 job 一律无写权限；有写权限的 `publish` 只接触已验收产物与白名单纯函数”**：
 
-- 跑 pytest、`pip install`、`npm ci`、`vite build`、`build_release.py` 的 job 都有潜在执行第三方包或仓库脚本的能力，所以给只读 token、不给 secrets，即使代码有恶意也改不了仓库和 Release。
-- `publish` 拥有 `contents: write` 能发 Release，但它只把已经通过 `build`（含哈希与黑盒验收）的 artifact 下载下来核对哈希，然后用 `gh release upload --clobber` 传附件——即便有人在某分支塞了恶意 `setup.py` 或构建脚本，它也不会在 `publish` 里执行，拿不到 `publish` 的写 token。
+- 跑 pytest、`pip install`、`npm ci`、`vite build`、`build_release.py`、`build_portable.py` 的 job 都有潜在执行第三方包或仓库脚本的能力，所以给只读 token、不给 secrets，即使代码有恶意也改不了仓库和 Release。
+- `publish` 拥有 `contents: write` 能发 Release，但它下载的是已经通过 `build` 与 `portable` 各自门禁验收的 artifact，不执行 `pip/npm` 安装、不运行构建脚本或测试；它执行的 Python 只是内嵌的 staging/notes 字符串与哈希计算逻辑（其中 `build_sha256sums_text` 来自同一 tag 检出的 `tools/build_release.py` 纯标准库函数）——即便有人在某分支塞了恶意 `setup.py` 或构建脚本，它也不会在 `publish` 里被构建流程执行，拿不到 `publish` 的写 token。
 - `GH_TOKEN: ${{ github.token }}` 使用的是每个 job 临时生成、随 job 结束自动吊销的令牌（不是长期有效的个人访问令牌 PAT），泄露风险窗口被限制在单个 job 运行期内。而写操作触发条件受 tag push 权限（谁能往远端推 `v*` tag）和 `workflow_dispatch` 权限（谁对仓库有写权限能手动触发 workflow）双重把关——这两者本身就需要仓库写权限的人操作，fork 外部贡献者无法触发 Release。
 
 ### 6.2 仓库设置与平台限制注意事项
 
 - **仓库 Actions Workflow permissions 设置**：路径 `Settings` → `Actions` → `General` → **Workflow permissions**。
   - 工作流 YAML 里的显式 `permissions:` 块会按声明覆盖 job 默认权限，但若组织/企业层面通过策略强制把 `GITHUB_TOKEN` 上限锁死为只读，或仓库/企业禁用了 Actions 写 Release，仍会在 `gh release create`/`upload` 时报 `HTTP 403`（`Resource not accessible by integration` 或 `Forbidden`）。
-  - 排查顺序：先看报错步骤是否就是 `Create or update GitHub Release (idempotent)`（在 `build` 里报 403 基本不是 token 权限问题，因为 `build` 不调用写 Release API）；再看组织/仓库 Actions 权限策略、仓库 Rulesets（`Settings` → `Rules` → `Rulesets`）是否禁止 `github-actions[bot]` 创建/修改 tag 或 release 目标 ref、以及仓库是否启用了 **Immutable releases（不可变 Release）**。
-- **关于 Immutable releases 与 `--clobber`**：如果仓库启用了不可变 Release 策略（发布后的 Release 禁止再修改/删除附件），那么首次 `gh release create` 后 `gh release upload` 或重跑时的 `gh release upload --clobber` 可能被平台拒绝（403/422）。此时不能强行覆盖已公开资产，应按不可变发布原则**发布新的 PATCH 版本 tag**（详见[版本管理与发布](./versioning-and-releases.md)）。当前仓库默认流程按普通 GitHub Release（允许 `--clobber`）设计。
+  - 排查顺序：先看报错步骤是否就是 `Create or update GitHub Release (idempotent, public allowlist)`（在 `build` 里报 403 基本不是 token 权限问题，因为 `build` 不调用写 Release API）；再看组织/仓库 Actions 权限策略、仓库 Rulesets（`Settings` → `Rules` → `Rulesets`）是否禁止 `github-actions[bot]` 创建/修改 tag 或 release 目标 ref、以及仓库是否启用了 **Immutable releases（不可变 Release）**。
+- **关于 Immutable releases 与 `--clobber` / `delete-asset`**：如果仓库启用了不可变 Release 策略（发布后的 Release 禁止再修改/删除附件），那么重跑时清理非白名单附件的 `gh release delete-asset` 与覆盖附件的 `gh release upload --clobber` 都会被平台拒绝（403/422）。此时不能强行覆盖已公开资产，应按不可变发布原则**发布新的 PATCH 版本 tag**（详见[版本管理与发布](./versioning-and-releases.md)）。当前仓库默认流程按普通 GitHub Release（允许 `--clobber`）设计。
 
 ---
 
@@ -623,9 +675,9 @@ bash：
 
 ```bash
 python tools/build_release.py
-python tools/verify_package.py --zip release-dist/teacher-desk-2.0.0-acceptance.zip --report release-dist/acceptance-report.json
+python tools/verify_package.py --zip release-dist/teacher-desk-2.0.1-acceptance.zip --report release-dist/acceptance-report.json
 
-# 模拟 Release 的 Stage flat release upload directory（Linux/macOS/Git Bash 自带 sha256sum 与 cp）
+# 模拟 Release 的 Stage flat release upload directory（内部交接 staging）（Linux/macOS/Git Bash 自带 sha256sum 与 cp）
 mkdir -p release-dist/upload
 cp release-dist/*.whl release-dist/*.tgz release-dist/*.zip release-dist/SHA256SUMS.txt release-dist/manifest.json release-dist/acceptance-report.json release-dist/upload/
 (cd release-dist/upload && sha256sum -c SHA256SUMS.txt)
@@ -637,7 +689,7 @@ Windows PowerShell（Windows 无内置 `cp`/`sha256sum` 命令，用 `Copy-Item`
 python tools/build_release.py
 if ($LASTEXITCODE -ne 0) { throw "build_release failed" }
 
-python tools/verify_package.py --zip release-dist/teacher-desk-2.0.0-acceptance.zip --report release-dist/acceptance-report.json
+python tools/verify_package.py --zip release-dist/teacher-desk-2.0.1-acceptance.zip --report release-dist/acceptance-report.json
 if ($LASTEXITCODE -ne 0) { throw "verify_package failed (see release-dist/acceptance-failure-logs)" }
 
 # 模拟 Release staging（先确保 release-dist/upload 是干净的新目录）
@@ -662,17 +714,35 @@ try {
 }
 ```
 
+#### 在 Windows 本地复现 `portable` job 与 `publish` 公共清单校验
+
+需要 Windows x64 与 Python 3.11（本机 `python --version` 必须为 3.11.x）。推荐顺序如下，避免重复打包或清掉刚生成的验收报告：
+
+```powershell
+# 1) build_portable.py 内部已调用 build_release.py 生成 wheel/tgz/验收 zip 和便携 zip（并清空重建 release-dist/）
+python tools/build_portable.py
+if ($LASTEXITCODE -ne 0) { throw "build_portable failed" }
+
+# 2) 两个验收器都只往 release-dist/ 写报告，不会清空目录（可任选其一或都跑）
+python tools/verify_package.py --report release-dist/acceptance-report.json
+if ($LASTEXITCODE -ne 0) { throw "verify_package failed" }
+python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+if ($LASTEXITCODE -ne 0) { throw "verify_portable failed (see release-dist/portable-failure-logs)" }
+```
+
+如需在本地模拟 `publish` 的公共 staging 与公共 `SHA256SUMS.txt`（需要 Git Bash 的 `sha256sum` 或自行用 `Get-FileHash` 核对 2 项）：公开文件集合为「便携 zip + 上面生成的 `release-dist/acceptance-report.json`」，公共 `SHA256SUMS.txt` 只列这 2 个文件的哈希，与本地 `release-dist/SHA256SUMS.txt`（5 项内部文件）不是同一份清单。
+
 ### 7.5 本地复现 Release 的 tag 校验步骤（模拟 GitHub 环境变量，不碰 git）
 
 Release 的 tag 校验分两层：bash 正则 `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` 和 `sync_or_check_version.py --check --tag`。
 
-先用脚本 CLI 直接验证（当前 `pyproject.toml` 版本为 `2.0.0`）：
+先用脚本 CLI 直接验证（当前 `pyproject.toml` 版本为 `2.0.1`）：
 
 ```bash
 # 应通过，输出 "Version and CHANGELOG checks OK"，退出码 0
-python scripts/sync_or_check_version.py --check --tag v2.0.0
+python scripts/sync_or_check_version.py --check --tag v2.0.1
 
-# 故意传不匹配 tag：预期失败！stderr 输出 "ERROR: tag 'v9.9.9' does not match expected tag 'v2.0.0'"，退出码 1
+# 故意传不匹配 tag：预期失败！stderr 输出 "ERROR: tag 'v9.9.9' does not match expected tag 'v2.0.1'"，退出码 1
 python scripts/sync_or_check_version.py --check --tag v9.9.9
 echo "expected-failure exit code (should be 1): $?"
 ```
@@ -680,7 +750,7 @@ echo "expected-failure exit code (should be 1): $?"
 PowerShell 对应：
 
 ```powershell
-python scripts/sync_or_check_version.py --check --tag v2.0.0
+python scripts/sync_or_check_version.py --check --tag v2.0.1
 Write-Host "ok exit: $LASTEXITCODE"   # 0
 
 python scripts/sync_or_check_version.py --check --tag v9.9.9
@@ -761,7 +831,7 @@ python -m unittest tests.test_workflows tests.test_packaging_tools -v
 ```
 
 - `tests/test_workflows.py`（2 个测试）：解析 `.github/workflows/ci.yml` 与 `release.yml`（依赖 PyYAML 的 `yaml.BaseLoader`，需已安装 `.[dev]`），断言 CI/Release 触发器、最小权限、`concurrency`、`always()`/`success()` 上传守卫、不含 `secrets.`、Release 幂等发布命令与无版本硬编码的验收自动定位命令等结构契约。
-- `tests/test_packaging_tools.py`（9 个测试）：测试 `build_release` 的 staging `package.json` 工厂、SHA-256 清单生成与校验（含篡改检测、自引用拒绝）、`manifest.json` 一致性、`verify_package` 的脱敏与报告不含密码/token、相对 `--zip`/`--bundle-dir` 在 `chdir` 后仍按原始 cwd 解析、`main` 的 `cleanup`/`write_report` 在原始 cwd 下执行等纯逻辑。内部全部使用 `tempfile` 临时目录和 `unittest.mock`（`test_cwd_restored_before_cleanup_and_report_written` 把 `run_check` mock 掉了，不会真的跑 pip/npm/起服务），自动清理临时目录。
+- `tests/test_packaging_tools.py`（25 个测试）：测试 `build_release` 的 staging `package.json` 工厂、SHA-256 清单生成与校验（含篡改检测、自引用拒绝）、`manifest.json` 一致性、`verify_package` 的脱敏与报告不含密码/token、相对路径解析与清理顺序，以及 `build_portable`（纯 ASCII CRLF 启动脚本、忽略 `ensurepip`/`venv` 与缓存、`._pth` 内容、中文使用说明版本插值）和 `verify_portable`（zip 定位 0/1/多候选分支、`cmd.exe /c call` 命令拼装、仅系统目录 PATH 的最小干净环境、报告脱敏与 summary 计数）等纯逻辑。内部全部使用 `tempfile` 临时目录和 `unittest.mock`（`test_cwd_restored_before_cleanup_and_report_written` 把 `run_check` mock 掉了，不会真的跑 pip/npm/起服务），自动清理临时目录。
 - 这两个文件底部都有 `if __name__ == "__main__": unittest.main()`，其中：
   - `python tests/test_workflows.py` 可以直接这样运行成功（因为它不 import `tools` 包）；
   - **`python tests/test_packaging_tools.py` 直接以文件路径运行会报 `ModuleNotFoundError: No module named 'tools'`**——因为直接运行脚本时 Python 把 `sys.path[0]` 设为脚本所在的 `tests/` 目录，仓库根不在 `sys.path` 里，而 `tools` 是仓库根下的目录（无 `__init__.py`，靠命名空间包从根导入）。解决办法就是用上面的 `python -m unittest tests.test_packaging_tools`（`-m` 会把当前目录仓库根放进 `sys.path`），或者显式设置 `PYTHONPATH`（PowerShell 临时 `$env:PYTHONPATH='.'`，bash 用 `(PYTHONPATH=. python tests/test_packaging_tools.py)`）后再以文件方式运行。以上两种 `unittest` 方式都**不会**导入 `tests/conftest.py`、不会创建或修改 `tests/_test.db`（已在当前仓库实测验证 `test.db` 修改时间不变）。
@@ -835,17 +905,21 @@ npm ERR! Missing: ... from lock file
 | 失败 step 名 | 现象与排查 |
 | --- | --- |
 | `Build release packages` / `Build release artifacts`（`build_release.py` 非零退出） | 脚本抛 `RuntimeError: Command failed (...)` 会打印失败命令及子进程 stdout/stderr 末尾 4000 字符：<br>• 若是 `sync_or_check_version.py` 失败 → 回 8.2 修版本/CHANGELOG；<br>• 若是 `npm.cmd run build` / `vite build` 失败 → 同 8.4 构建错误；<br>• 若是 `python -m build` 失败 → 通常是 wheel 元数据/包数据问题（检查 `pyproject.toml` 的 `[tool.setuptools.package-data]` 与 `README.md` 存在）；<br>• 若是 `verify_wheel_archive` / `verify_tgz_archive` 报错 → 打包内容缺 `index.html`、`bin/serve.mjs`、Alembic 迁移或含 `workspace:` 依赖（查 staging 生成与 vite build 输出目录是否被外部配置改到非默认位置）；<br>• 若是 `safe_clean_release_dir` 拒绝清理 → `release-dist` 路径异常（例如被改成了指向仓库外的符号链接），检查工作区是否有人为 symlink。<br>此时 `verify_package.py` 未运行，所以不会有 `acceptance-report.json`；`ci.yml` 的 `acceptance-report` artifact 和 `release.yml` 的 `release-failure-logs` artifact 因 `ignore` 不会生成（查 job 日志即可）。 |
+| `Build Windows portable zip`（Release `portable` job，`build_portable.py` 退出码非 0） | 仅发生在 `windows-latest`（Windows x64 + Python 3.11）。排查：<br>• 若报 `Expected Python 3.11 base installation` → 确认 setup-python 是 `'3.11'` 且 runner 为 64 位 Windows；<br>• 若失败发生在内部 `build_release.py` → 同上一行 `build_release.py` 排查（脚本内是 `subprocess.run(..., check=True)` 直接透传非零退出）；<br>• 若是 `pip install --target` 失败 → 日志末尾会附 pip stdout/stderr 最后 40 行（超时上限 900s），常见于 PyPI 网络超时或代理抖动，可重跑失败 job；<br>• 便携构建在 staging 临时目录完成后才写 zip，失败不会留下半成品 zip（且不会走到 `release-portable` 上传）。 |
+| `Black-box verify Windows portable zip`（Release `portable` job，`verify_portable.py` 退出码 1） | 下载失败 artifact **`portable-failure-logs`**（含 `portable-acceptance-report.json` 与脱敏的 `portable-failure-logs/portable-bat.log`）。打开报告看 6 个 check 中哪个 `status` 为 `failed`：<br>• `archive_layout` → zip 布局/多余 `.whl`（标准库 `ensurepip` 未排除干净）或自带了预建 `data/`；<br>• `runtime_isolation` → `python311._pth` 未生效或 `sys.path` 泄漏到包外路径；<br>• `bat_boot_health` → 看 `portable-bat.log`（代码页/语法报错、依赖缺失或 90s 未就绪；注意 `.bat` 必须为纯 ASCII + CRLF）；<br>• `http_spa_auth` → 登录、RBAC 403、SPA 静态资产前缀或 404 契约回归；<br>• `sqlite_data_files` → `data/ddclass.db`/`data/.env` 未生成、`SECRET_KEY` 过短、表数不足或 `.env`/`.db` 泄漏到包外；<br>• `restart_persistence` → 首次停止后端口未释放、二次启动覆盖了 `SECRET_KEY` 或重启后登录失败。<br>本地 Windows Python 3.11 复现可加 `--work-dir D:\temp\td-portable-verify --keep-work-dir` 保留现场后手动双击其中的 `.bat` 排查。 |
 | `Verify release packages (black box)` / `Black-box package acceptance`（`verify_package.py` 退出码 1） | **先去下载对应 artifact**：CI 下载 `acceptance-report`（内含 `acceptance-report.json` 和失败时附带的 `acceptance-failure-logs/`）；Release `build` 失败下载 `release-failure-logs`。<br>打开 `acceptance-report.json` 看哪个 `name` 的 check 为 `failed`、`detail` 写了什么（报告已脱敏密码/密钥/token）：<br>• 步骤 1/2 `failed`（`resolve_source` / 哈希/manifest/`packages` 数量不对）→ 若报 `Multiple acceptance zips found` 说明自动定位候选目录里残留了多个验收 zip；若报 `Zip not found` 或 `Could not locate` 则检查 `--zip` 路径（显式指定时）或构建产物是否完整生成；哈希/manifest 不匹配说明产物损坏或布局被改动；<br>• 步骤 3 `venv_pip_install_and_init` 失败 → 看 `pip-install.log`（CI 环境访问 PyPI 偶发超时/代理抖动：重跑 failed job 常可恢复；若长期超时检查 pip 网络或镜像可达性，超时上限为 600s）和 `init-only.log`（初始化参数为 `--init-only --no-xlsx --data-dir <runtime>`，timeout 300s；正常固定命令不含镜像参数，但继承环境 `PIP_*`）；<br>• 步骤 4 起不来后端 → 看 `backend-server.log` 末尾 40 行（端口/迁移/密钥守卫）；<br>• 步骤 5 HTTP/403/SPA 失败 → 是后端 wheel 的真实功能或静态托管回归，按 detail 里的端点与期望状态码定位代码；<br>• 步骤 6/7 npm `.tgz` 安装或 `serve.mjs` 失败 → 看 `npm-install-web.log`/`serve-web.log`（或 parent 对应日志）。<br>**各步骤短路/独立规则与本地用保留日志复现的方法详见[打包产物与黑盒验收](./packages-and-acceptance.md) 第 7、8 节**（本地复现加 `--work-dir` 与 `--keep-work-dir` 可直接进入现场手工运行 venv 内的 `teacher-desk`）。 |
 
-### 8.6 Release `Stage flat release upload directory` 或 `release-assets` 上传失败
+### 8.6 Release staging（`release-dist/upload` 与 `release-portable-upload`）或交接 artifact 上传失败
 
 - `cp: cannot stat 'release-dist/*.zip'` 等：前一步 `build_release.py` 没产出预期文件名（但 `build_release.py` 正常退出码为 0 时必有这 4 个文件；若人为在 build 后加了清理步骤或改了脚本才可能触发——当前 YAML 没有这种额外清理步骤）。
 - `sha256sum: WARNING: N lines are improperly formatted` 或校验 FAILED：通常是 runner 上文件被意外改动；当前流程紧接 `verify_package.py` 运行，正常不会失败。若失败请下载日志查看具体是哪一行。
-- `release-assets` 上传报找不到文件：`if-no-files-found: error` 是故意设计的硬门禁，说明前面的 staging 步骤没成功却走到了上传（正常不会发生，除非人为给 staging 步骤加了 `continue-on-error`——当前 YAML 没有设置 `continue-on-error`）。
+- `release-assets` / `release-portable` 上传报找不到文件：`if-no-files-found: error` 是故意设计的硬门禁，说明前面的 staging 步骤没成功却走到了上传（正常不会发生，除非人为给 staging 步骤加了 `continue-on-error`——当前 YAML 没有设置 `continue-on-error`）。
+- `Stage portable upload directory` 报 `AssertionError`：`release-portable-upload/` 里 zip 数量不为 1 或意外出现 `.whl`——正常全新 Windows runner 上不会出现；若人为改动构建脚本产生多个便携 zip 需清理多余产物。
+- `publish` 的 `Stage public release assets (allowlist only)` 报 `AssertionError: Expected portable zip + acceptance report`：`upload/` 内文件数不是预期的 2 个（例如 `release-portable` artifact 被改动放入了多个文件，或有人把 staging 目录嵌套错位），检查 `release-portable` 交接 artifact 内容。
 
 ### 8.7 `publish` 报 403 `Resource not accessible by integration` / `Forbidden` 或重跑问题
 
-典型错误出现在 `publish` job 的 `Create or update GitHub Release (idempotent)` 步骤：
+典型错误出现在 `publish` job 的 `Create or update GitHub Release (idempotent, public allowlist)` 步骤：
 
 ```text
 gh: Resource not accessible by integration (HTTP 403)
@@ -861,12 +935,12 @@ HTTP 403: Forbidden (https://api.github.com/repos/<owner>/<repo>/releases/...)
    - 检查**仓库/组织 Settings → Actions → General → Workflow permissions** 以及企业策略是否强制限制 `GITHUB_TOKEN` 不能写 contents，或组织 Rulesets 限制 `github-actions[bot]` 创建 release/tag ref。
    - 确认 `GH_TOKEN` 环境变量已传给执行 `gh release` 的那一步（当前 YAML 在该 step `env` 里设置了 `GH_TOKEN: ${{ github.token }}`；`test_workflows.py` 也断言任何含 `gh release` 的 step 的 `env` 必须含 `GH_TOKEN`）。
 2. **目标 tag 在远端是否存在**：`gh release view` 找不到 Release 时会走 `gh release create "$TAG"`。若 dispatch 的 tag 在远端不存在，`build` 的 checkout 本应已先失败；若是有人手动绕过了 checkout 或在 Release 已存在但 tag 被删的极端状态下操作，`gh` 可能报 `release not found` 或 tag 相关 422——先在远端确认 tag 存在（`git ls-remote --tags origin` 只读查看，或到 GitHub Tags 页面查看）。
-3. **Immutable releases 或 Release 被锁定**：仓库若启用了不可变 Release，`--clobber` 覆盖已发布同名附件会被拒绝。此时不要强删重传，按发布不可变原则发布新的 PATCH 版本。
+3. **Immutable releases 或 Release 被锁定**：仓库若启用了不可变 Release，不仅 `--clobber` 覆盖同名附件会被拒绝，`delete-asset` 删除非白名单附件同样会被平台拒绝（403/422）。此时不要强删重传，按发布不可变原则发布新的 PATCH 版本。
 4. **重跑失败任务（Re-run failed jobs）的正确姿势与坑**：
    - **场景 A：只有 `publish` 失败**（例如临时网络抖动导致 `gh release upload` 中途超时，或第一次运行报 403 后管理员修好了权限）：
-     - 在 Actions 失败的那次 Release run 页面右上角点 **Re-run jobs → Re-run failed jobs**：由于 `build` 已成功，`build` 不会重跑，`publish` 会重新下载已有的 `release-assets` artifact、重新 `sha256sum -c`，然后执行幂等 `gh release view/create/upload --clobber`——**不会重复生成 notes（若 Release 已 create），同名附件用 `--clobber` 干净覆盖**，这是最推荐、字节与产物完全不变的恢复方式。
+     - 在 Actions 失败的那次 Release run 页面右上角点 **Re-run jobs → Re-run failed jobs**：由于 `build` 与 `portable` 已成功，它们不会重跑，`publish` 会重新下载已有的 `release-assets` 与 `release-portable` 两个 artifact、重新生成公共 `SHA256SUMS.txt` 并 `sha256sum -c`（2 项 OK），然后执行幂等发布——**不会覆盖已存在 Release 的标题与 notes，会先 `delete-asset` 清掉非白名单附件再用 `--clobber` 覆盖上传 3 个公开文件**，这是最推荐、3 个公开文件字节与上次完全不变的恢复方式。
    - **场景 B：手动 `workflow_dispatch` 补传/重建某个已存在的 tag**：
-     - 在 Actions 页面手动触发 `Release`（或 `gh workflow run release.yml --ref main -f tag=v2.0.0`），`tag` 填远端已存在的 `v2.0.0`。这是**全新的 `run_id`**，会重新 checkout 该 tag 代码、跑全套测试与黑盒验收、重新打包（zip 因含新 `build_time_utc` 哈希会变）、全量校验后由 `publish` 用 `--clobber` 同批替换 7 个附件（Release 已存在所以保留原有标题与 notes）。
+     - 在 Actions 页面手动触发 `Release`（或 `gh workflow run release.yml --ref main -f tag=v2.0.1`），`tag` 填远端已存在的 `v2.0.1`。这是**全新的 `run_id`**，会在 Linux `build` 与 Windows `portable` 重新 checkout 该 tag 代码、各自跑测试/打包与黑盒验收（zip 因含新时间戳/打包元数据哈希会变，且两台 runner 的产物哈希互不相同）、全量校验后由 `publish` 先清理非白名单附件再用 `--clobber` 同批替换 3 个公开附件（Release 已存在所以保留原有标题与 notes）。
      - 若 `publish` 旧版本因权限 403 失败且未创建 Release，修好权限后重跑（Re-run failed jobs 或重新 dispatch）会先 `create` 再上传。
    - **场景 C：重跑 `build` 或 CI job 时遭遇 artifact 同名 409 Conflict**：
      - `upload-artifact@v4` 默认 `overwrite` 为 `false`（YAML 未开启覆盖），且同一 workflow run（同一个 `run_id`）内 artifact 名称必须唯一。GitHub 的 **Re-run failed jobs / Re-run all jobs** 都复用原来的 `run_id`（只递增 `run_attempt`）。

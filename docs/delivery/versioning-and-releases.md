@@ -172,7 +172,8 @@ npm install --package-lock-only
 | wheel 文件名与 METADATA | `pyproject.toml` `project.version` → setuptools 生成 `teacher_desk-<version>-py3-none-any.whl` 与 `*.dist-info/METADATA` 的 `Version: <version>` |
 | 两个 `.tgz` 文件名与包内 `package.json` | `pyproject.toml` `project.version` → `build_staging_package_json(key, version)` 写入 staging `package.json` `version` → `npm pack` 生成 `teacher-desk-web-<version>.tgz`、`teacher-desk-parent-<version>.tgz`（源码 `apps/*/package.json` 不直接打进这两个 tgz） |
 | 验收 zip 文件名与 `manifest.json` | `build_release.py` 读 `pyproject.toml` `version` → zip 名 `teacher-desk-<version>-acceptance.zip`；`manifest.json["version"]` 同为该 `version`（顶层与 zip 内 `manifest.json` 一致） |
-| CI / Release 中验收 zip 定位与上传文件名 | `ci.yml` 与 `release.yml` 运行 `python tools/verify_package.py --report release-dist/acceptance-report.json`（不传写死版本号的 `--zip`），由验收器自动定位唯一 `teacher-desk-<version>-acceptance.zip`；上传文件名均由 `build_release.py` 按 `pyproject.toml` `version` 生成，bump 版本后 workflow 无需改 zip 名（见 2.4 节） |
+| Windows 便携 zip 文件名与内置说明版本 | `tools/build_portable.py` 的 `load_version()` 读 `pyproject.toml` `version` → 输出 `release-dist/teacher-desk-<version>-win-x64-portable.zip`；zip 内 `使用说明.txt` 的版本行同样插值该 `version` |
+| CI / Release 中验收 zip 与便携 zip 定位 | `ci.yml` 与 `release.yml` 内部验收运行 `python tools/verify_package.py --report release-dist/acceptance-report.json`（不传 `--zip`），便携验收运行 `python tools/verify_portable.py --report release-dist/portable-acceptance-report.json`（同样不传 `--zip`），分别自动定位唯一 `teacher-desk-<version>-acceptance.zip` 与 `teacher-desk-*-win-x64-portable.zip`；workflow 的 staging 用通配符匹配便携 zip 并断言唯一，因此 bump 版本后 workflow 无需改 zip 名 |
 | GitHub Release 标题、tag、URL | 由 tag 名（`v<版本>`）决定：`release.yml` 创建时 `--title "Teacher Desk $TAG"`（如 `Teacher Desk v2.1.0`），tag 名与 `pyproject` 版本的一致性由 `sync_or_check_version.py --tag` 保证 |
 
 ### 2.4 版本号硬编码解耦说明与自包含测试夹具边界
@@ -181,14 +182,15 @@ npm install --package-lock-only
 
 | 位置 | 当前实现方式（版本自动跟随 `pyproject.toml`） |
 | --- | --- |
-| `.github/workflows/ci.yml` / `.github/workflows/release.yml` | 黑盒验收命令均为 `python tools/verify_package.py --report release-dist/acceptance-report.json`（无 `--zip`），由 `verify_package.py` `resolve_source()` 自动定位候选目录中唯一的 `teacher-desk-<version>-acceptance.zip` |
-| `tests/test_workflows.py` | 断言 workflow 的 `run` 含 `tools/verify_package.py --report release-dist/acceptance-report.json`，且 CI 文本**不含** `teacher-desk-2.0.0-acceptance.zip` 硬编码字面量 |
+| `.github/workflows/ci.yml` / `.github/workflows/release.yml` | wheel/npm 黑盒验收命令为 `python tools/verify_package.py --report release-dist/acceptance-report.json`（无 `--zip`），自动定位 `teacher-desk-<version>-acceptance.zip`；`release.yml` 的 `portable` job 用 `python tools/build_portable.py` 与 `python tools/verify_portable.py --report release-dist/portable-acceptance-report.json`（无 `--zip`、无写死版本号），staging 用 `teacher-desk-*-win-x64-portable.zip` 通配并断言唯一 |
+| `tests/test_workflows.py` | 断言 workflow 的 `run` 含 `tools/verify_package.py --report release-dist/acceptance-report.json`，且 CI 文本**不含** `teacher-desk-2.0.0-acceptance.zip` 硬编码字面量；另断言 `release.yml` 三 job 结构（`build`/`portable`/`publish`）与 `portable` 调用两个便携脚本 |
+| `tests/test_packaging_tools.py` 便携辅助函数测试 | 纯函数参数化测试（`load_version` 直接读真实 `pyproject.toml`，`build_start_bat`、`build_portable_readme`、`resolve_portable_zip` 等显式传参测试），不含需手改的真实版本字面量 |
 | `tests/test_packaging_manifest.py` | 对 `pyproject.toml` 版本断言合法 SemVer 格式，5 处跨文件版本断言与 `load_pyproject()["project"]["version"]` 比对（根 `package.json`、各 workspace `package.json`、`package-lock.json` 顶层及 `packages` 内各 workspace 版本） |
 | `tests/test_cli_and_packaging.py` | 通过 `_pyproject_version()` 读取 `pyproject.toml` 版本，校验 `app.__version__`、`FastAPI(version=...)`、wheel 文件名 glob `teacher_desk-<version>-*.whl` 与 `METADATA` 的 `Version: <version>` |
 | `tests/test_docs_and_versions.py` | `_pyproject_version()` 读取版本后断言 `check_versions(ROOT, tag=f"v{version}") == []`；负例 tag 取一个与当前版本不等的值（如 `v9.9.9`，若当前恰为 9.9.9 则用 `v8.8.8`）断言返回非空错误 |
 | `tools/build_release.py` `build_acceptance_readme(version)` | 以函数参数 `version` 生成 zip 内 `README-ACCEPTANCE.md`（标题、`--zip` 示例、wheel 文件名、npm tgz 文件名全部插值当前构建版本），并在 `main()` 中以 `build_acceptance_readme(version)` 写入 |
 
-**仍然需要人工完成的部分**是版本 bump 本身：`pyproject.toml`、`app/__init__.py`、根与 5 个 workspace `package.json`、`package-lock.json` 的版本字段更新，以及 `CHANGELOG.md` 中填写符合 Keep a Changelog 与门禁规则的新版本英文段落并更新底部链接块（这些由 `sync_or_check_version.py --check` 统一强制校验一致性，漏一处就会报错）。
+**仍然需要人工完成的部分**是版本 bump 本身：`pyproject.toml`、`app/__init__.py`、根与 5 个 workspace `package.json`、`package-lock.json` 的版本字段更新，以及 `CHANGELOG.md` 中填写符合 Keep a Changelog 与门禁规则的新版本英文段落并更新底部链接块（这些由 `sync_or_check_version.py --check` 统一强制校验一致性，漏一处就会报错）。此外，**`README.md` 中面向用户复制粘贴的当前版本示例字面量**（如 wheel/便携 zip/`acceptance.zip` 文件名示例、`git tag vX.Y.Z` 手动发布示例）以及部分文档里标明“当前版本”的示例版本号不会被自动门禁强制拦截，bump 时也应顺手核对同步；纯说明历史语境的示例无需强制清零。
 
 #### 不需要随版本号改动的 `"2.0.0"`（自包含测试夹具，勿盲目全局替换）
 
@@ -605,8 +607,22 @@ npm run build
 # 2) 构建三类交付产物（内部会先跑 --check 版本门禁、再安全清理 release-dist/、构建 wheel/tgz/zip、最后恢复 app/static 与 root base dist）
 python tools/build_release.py
 
-# 3) 黑盒验收（注意 zip 文件名里的版本号要用新版本号，不要照抄旧 2.0.0！）
+# 3) 内部黑盒验收（注意 zip 文件名里的版本号要用新版本号，不要照抄旧版本号！）
 python tools/verify_package.py --zip release-dist/teacher-desk-<新版本>-acceptance.zip --report release-dist/acceptance-report.json
+```
+
+**Windows 本地额外验证绿色免安装便携包（Release `portable` job 同款）**（需要 Windows x64 + Python 3.11）：
+
+```powershell
+# build_portable.py 默认内部会先跑一次 build_release.py 并清空重建 release-dist/。
+# 若前面刚跑过 verify_package.py，想同时保留两份报告且省一次打包，可直接跑 build_portable.py 后补跑 verify_package.py；
+# 若本次跳过内部打包已确认 wheel 存在，也可加 --skip-wheel-build 复用 release-dist 下已有 wheel（不存在时脚本仍会自动构建）。
+python tools/build_portable.py
+python tools/verify_package.py --report release-dist/acceptance-report.json
+python tools/verify_portable.py --report release-dist/portable-acceptance-report.json
+
+# 验收通过标准：退出码均为 0；便携报告 success=true、summary 为 total/passed=6、failed=0
+# 注意不要在 build_portable.py 之后再运行 build_release.py，否则便携 zip 会被 release-dist/ 清空删掉。
 ```
 
 **首次本地验收失败时的排错跑法**（加 `--work-dir` 固定到一个专用空目录方便你进入现场，失败后脚本本来就保留整个 `work_dir` 并把日志复制到报告旁的 `acceptance-failure-logs/`）：
@@ -910,13 +926,14 @@ python scripts/sync_or_check_version.py --check --tag v<新版本>
    bash：
 
    ```bash
-   git add pyproject.toml app/__init__.py package.json package-lock.json CHANGELOG.md \
+   git add pyproject.toml app/__init__.py package.json package-lock.json CHANGELOG.md README.md \
      apps/web/package.json apps/parent/package.json \
      packages/ui/package.json packages/shared/package.json packages/i18n/package.json \
-     .github/workflows/ci.yml .github/workflows/release.yml \
-     tests/test_workflows.py tests/test_packaging_manifest.py \
-     tests/test_cli_and_packaging.py tests/test_docs_and_versions.py \
-     tools/build_release.py
+     .github/workflows/release.yml \
+     tests/test_workflows.py tests/test_packaging_tools.py \
+     tools/build_portable.py tools/verify_portable.py \
+     docs/README.md docs/delivery/ci-cd.md docs/delivery/versioning-and-releases.md \
+     docs/delivery/packages-and-acceptance.md docs/delivery/development.md docs/delivery/configuration-and-deployment.md
 
    # 如果本次发布还包含别的已审查功能代码或文档文件，在这里逐个单独追加路径：
    # git add <具体文件路径1> <具体文件路径2>
@@ -929,13 +946,14 @@ python scripts/sync_or_check_version.py --check --tag v<新版本>
 
    ```powershell
    $releaseFiles = @(
-       'pyproject.toml', 'app/__init__.py', 'package.json', 'package-lock.json', 'CHANGELOG.md',
+       'pyproject.toml', 'app/__init__.py', 'package.json', 'package-lock.json', 'CHANGELOG.md', 'README.md',
        'apps/web/package.json', 'apps/parent/package.json',
        'packages/ui/package.json', 'packages/shared/package.json', 'packages/i18n/package.json',
-       '.github/workflows/ci.yml', '.github/workflows/release.yml',
-       'tests/test_workflows.py', 'tests/test_packaging_manifest.py',
-       'tests/test_cli_and_packaging.py', 'tests/test_docs_and_versions.py',
-       'tools/build_release.py'
+       'README.md', '.github/workflows/release.yml',
+       'tests/test_workflows.py', 'tests/test_packaging_tools.py',
+       'tools/build_portable.py', 'tools/verify_portable.py',
+       'docs/README.md', 'docs/delivery/ci-cd.md', 'docs/delivery/versioning-and-releases.md',
+       'docs/delivery/packages-and-acceptance.md', 'docs/delivery/development.md', 'docs/delivery/configuration-and-deployment.md'
    )
    # 用 git diff --name-only 核对哪些文件确实有改动后，只把有改动的路径传给 git add
    git add -- $releaseFiles
@@ -1031,24 +1049,34 @@ gh run list --workflow release.yml --limit 5
 gh run watch <run-id>
 ```
 
-全部成功后（`build` 与 `publish` 两个 job 均 success），GitHub Releases 页面 `v<新版本>` 下应有 **7 个附件**：1 个 `.whl`、2 个 `.tgz`、1 个 `-acceptance.zip`、`SHA256SUMS.txt`、`manifest.json`、`acceptance-report.json`。
+全部成功后（`build`（Linux）、`portable`（Windows）与 `publish` 三个 job 均 `success`），GitHub Releases 页面 `v<新版本>` 下应**恰好有 3 个公开附件**（平铺、无外层 zip）：
 
-**如何核对发布包确实是从这个 tag 构建的（`manifest.json` `git_sha` 核对）**：
+1. `teacher-desk-<新版本>-win-x64-portable.zip`：Windows 绿色免安装包（普通用户唯一需要下载的安装包）；
+2. `SHA256SUMS.txt`：**公共清单**，只覆盖上面便携 zip 与 `acceptance-report.json` **2 个文件**（不是本地 `release-dist/SHA256SUMS.txt` 那份 5 项内部清单）；
+3. `acceptance-report.json`：Linux `build` job 对内部 wheel/npm 包跑 `verify_package.py` 的 7 步验收报告（`success: true`、`summary` 为 `total: 7, passed: 7, failed: 0`）。
 
-1. 从 GitHub Release 页面下载 `manifest.json`（或下载 `-acceptance.zip` 解压后看根目录的 `manifest.json`）以及 `SHA256SUMS.txt`、wheel 等附件到同一目录，先跑 `sha256sum -c SHA256SUMS.txt` 确认 5 个文件 `OK`。
+**普通下载者校验（30 秒完成）**：
+
+- 把同一批下载的便携 zip、`SHA256SUMS.txt`、`acceptance-report.json` 放到同一目录，在 Git Bash / Linux 运行 `sha256sum -c SHA256SUMS.txt`，应输出 **2 行 `OK`**；只下载了便携 zip 的 Windows 用户可用 `Get-FileHash -Algorithm SHA256 .\teacher-desk-<新版本>-win-x64-portable.zip` 对照 `SHA256SUMS.txt` 中以该文件名结尾的那一行。
+- 打开 `acceptance-report.json` 确认 `success` 为 `true`、`summary.failed` 为 `0`、顶层 `version`（若有该字段，以实际报告字段为准）与预期版本一致（内部 `manifest.json` 不在公开附件中，见下方说明）。
+
+**发布者/审计如何核对产物确实是从这个 tag 构建的（`git_sha` 核对）**：
+
+`manifest.json` 自 `2.0.1` 起**不再作为公开 Release 附件**（它记录的是内部 wheel/tgz/验收 zip 清单），但仍完整保存在本次 Release run 的内部交接 artifact `release-assets` 中（便携 zip 内部 wheel 的版本与元数据也可用 `verify_portable.py` 或解压 `runtime/Lib/site-packages/teacher_desk-<版本>.dist-info/METADATA` 核对版本号）：
+
+1. 在该 Release run 的 GitHub Actions 页面底部 **Artifacts** 区域下载 `release-assets`（或在 `gh run download <run-id> -n release-assets`），解压后里面根目录就有 `manifest.json`（同时还有内部 `SHA256SUMS.txt`，在其中执行 `sha256sum -c` 可核对内部 5 项文件）。
 2. 用 `python -B -c` 读取 `manifest.json` 的 `version` 和 `git_sha`。
 3. 本地只读获取该 tag 对应的 **commit SHA**：
    - **重要细节**：如果 tag 是 annotated tag，`git rev-parse v2.1.0` 返回的是 **tag 对象自身的 SHA**，而 `manifest.json` 里的 `git_sha` 来自 `git rev-parse HEAD`（是 **commit 的 SHA**），两者字符串不相等！要解引用到 tag 指向的 commit，必须写 **`git rev-parse "v2.1.0^{commit}"`**（PowerShell/bash 都建议加双引号包住防止 shell 特殊字符解释）。
-   - 例如只读一行核对（bash）：
+   - 例如在 `release-assets` 解压目录执行（bash）：
 
      ```bash
-     TAG=v<新版本>
-     python -B -c "import json,sys; m=json.load(open('manifest.json',encoding='utf-8')); print('manifest version:', m['version'], 'manifest git_sha:', m['git_sha'])" && \
+     python -B -c "import json; m=json.load(open('manifest.json',encoding='utf-8')); print('manifest version:', m['version'], 'manifest git_sha:', m['git_sha'])" && \
      echo "tag commit SHA: $(git rev-parse "v<新版本>^{commit}")"
      ```
 
      确认 `manifest version` 等于 tag 去掉 `v` 的字符串，且 `manifest git_sha` 等于上面打印的 `tag commit SHA`。
-4. `Release` CI 中 `actions/checkout` 拉取的是带 `.git` 的完整仓库（checkout `ref` 即该 tag），`git rev-parse HEAD` 正常会返回这 40 位 commit SHA（只有非 git 环境构建才会出现 `"unknown"`）。若不一致，说明附件不是该 tag 的构建或曾被人手动替换——不要对外分发，立即重跑 Release 或排查。
+4. `Release` CI 的三个 job 在 `actions/checkout` 中均显式指定 `ref` 为同一个目标 tag，拉取的是带 `.git` 的仓库，`git rev-parse HEAD` 正常会返回这 40 位 commit SHA（只有非 git 环境构建才会出现 `"unknown"`）。注意 `portable` job 在 Windows runner 上独立运行了 `build_release.py`，它内部打出的 `manifest.json` 并未上传（便携 zip 里也不带 `manifest.json`），这不影响 `build` job `release-assets` 中 `manifest.json` 对该 tag commit 的溯源核对。若 `git_sha` 不一致，说明产物不是该 tag 的构建或曾被人手动替换——不要对外分发，立即排查。
 
 ### 8.4 回滚与撤回建议（严格区分“未推送本地操作”与“已公开历史”）
 
@@ -1072,9 +1100,9 @@ gh run watch <run-id>
 
 | 重跑方式 | 如何触发 | `run_id` 与 `run_attempt` | 执行哪些 job、用什么代码 | 产物字节与哈希是否和上次一致 | 适用场景与注意点 |
 | --- | --- | --- | --- | --- | --- |
-| **Re-run failed jobs**（重跑失败任务） | 失败 run 页面右上角 `Re-run jobs` → `Re-run failed jobs`；或 `gh run rerun <run-id> --failed` | **复用原 `run_id`**，`run_attempt` 加 1 | 只重跑上次失败的 job（以及因 `needs` 被跳过而未跑的下游 job），已成功的 job 不重跑。在 Release 中若 `build` 已成功仅 `publish` 失败，**只重跑 `publish`** | **若只重跑 `publish`：字节与上次 100% 一致**——它直接下载上次 `build` 上传的同一个 `release-assets` artifact（GitHub 平台存储的原始字节不变），不重新执行 `build_release.py` | **修复 `publish` 阶段临时故障的首选**（如首次发布时 `gh release` 网络超时、403 权限修好后的重跑）。产物完全不变，`manifest.json` 的 `git_sha`、`build_time_utc` 都是原批次的；`--clobber` 幂等覆盖同名附件。<br>**风险**：若失败 job 在上次 attempt 已经通过 `always()`/`failure()` 成功上传过同名 artifact（如 `release-failure-logs`，或 CI 的 `acceptance-report`），重跑该 job 到同名上传步骤时可能撞 `upload-artifact@v4` 的 **`409 Conflict`（同名 artifact 已存在，默认 `overwrite: false`）**——见 9.2 详解 |
-| **Re-run all jobs**（重跑全部任务） | 同一页面 `Re-run all jobs`；或 `gh run rerun <run-id>` | **仍复用原 `run_id`**，`run_attempt` 加 1 | `build` 和 `publish` 全部从头重跑，代码仍 checkout **原触发 ref / tag**（tag push 就是原 tag commit，不会自动改用 `main` 最新代码） | **不保证一致，zip 几乎必然变化**——`build_release.py` 每次都会重新跑 `git rev-parse HEAD` 和新的 `dt.datetime.now(...)` 生成新 `build_time_utc` 写进 `manifest.json` 打进 zip，且重新写 staging 文件产生新的 mtime 影响 `.tgz`/zip 字节。所以重跑 `build` 生成的是**新的一批哈希** | 当 `build` 失败且属于环境性抖动（如 runner 上 pip 下载超时、npm registry 短暂抽风）而代码/tag 无需改动时可用。<br>**风险**：与 Re-run failed jobs 相同——若上次 attempt 已存在同名 artifact（`release-assets` 或 `release-failure-logs`），在同一 `run_id` 下重新上传同名 artifact 可能报 `409 Conflict`（详见 9.2） |
-| **手动 `workflow_dispatch` 指定 tag**（全新运行） | GitHub Actions 网页 `Release` → `Run workflow`（选 `main` 分支作为 workflow 来源，输入框 `tag` 填如 `v2.1.0`）；或命令行 `gh workflow run release.yml --ref main -f tag=v2.1.0` | **全新的 `run_id`**（`run_attempt` 从 1 开始） | 使用 `--ref`（如 `main`）上的 workflow YAML 定义，但 `build` 的 `actions/checkout` `ref` 解析为 `inputs.tag` → **checkout `v2.1.0` tag 上的代码**（读该 tag 内的 `pyproject.toml` 等文件，不受 `main` 后续升到 `2.2.0` 的影响） | 是一次**全新的完整构建**（重新跑 pytest、前端门禁、打包、黑盒验收），生成当前时刻的 `build_time_utc` 与新批次哈希 | **需要重建某个已存在 tag 的 Release 附件、或旧 run 因同名 artifact 撞 409 无法原地重跑时的最佳方案**——全新 `run_id` 完全不会撞旧 run 的 artifact 名；输入的 `tag` **必须是远端已存在的 tag**（否则 checkout 第一步失败）；tag 内 `pyproject` 版本必须匹配该 tag（`--tag` 校验会保证） |
+| **Re-run failed jobs**（重跑失败任务） | 失败 run 页面右上角 `Re-run jobs` → `Re-run failed jobs`；或 `gh run rerun <run-id> --failed` | **复用原 `run_id`**，`run_attempt` 加 1 | 只重跑上次失败的 job（以及因 `needs` 被跳过而未跑的下游 job），已成功的 job 不重跑。在 Release 中若 `build` 与 `portable` 均已成功、仅 `publish` 失败，**只重跑 `publish`** | **若只重跑 `publish`：3 个公开附件字节与上次 100% 一致**——它直接下载上次 `build` 上传的 `release-assets` 与上次 `portable` 上传的 `release-portable`（平台存储的原始字节不变），不重新执行打包 | **修复 `publish` 阶段临时故障的首选**（如首次发布时 `gh release` 网络超时、403 权限修好后的重跑）。产物完全不变，`manifest.json` 的 `git_sha`、`build_time_utc` 都是原批次的；`--clobber` 幂等覆盖同名附件。<br>**风险**：若失败 job 在上次 attempt 已经通过 `always()`/`failure()` 成功上传过同名 artifact（如 `release-failure-logs`，或 CI 的 `acceptance-report`），重跑该 job 到同名上传步骤时可能撞 `upload-artifact@v4` 的 **`409 Conflict`（同名 artifact 已存在，默认 `overwrite: false`）**——见 9.2 详解 |
+| **Re-run all jobs**（重跑全部任务） | 同一页面 `Re-run all jobs`；或 `gh run rerun <run-id>` | **仍复用原 `run_id`**，`run_attempt` 加 1 | `build`、`portable` 和 `publish` 全部从头重跑，代码仍 checkout **原触发 ref / tag**（tag push 就是原 tag commit，不会自动改用 `main` 最新代码） | **不保证一致，zip 几乎必然变化**——`build_release.py` 每次都会重新跑 `git rev-parse HEAD` 和新的 `dt.datetime.now(...)` 生成新 `build_time_utc` 写进 `manifest.json` 打进 zip，且重新写 staging 文件产生新的 mtime 影响 `.tgz`/zip 字节。所以重跑 `build` 生成的是**新的一批哈希** | 当 `build` 失败且属于环境性抖动（如 runner 上 pip 下载超时、npm registry 短暂抽风）而代码/tag 无需改动时可用。<br>**风险**：与 Re-run failed jobs 相同——若上次 attempt 已存在同名 artifact（`release-assets` 或 `release-failure-logs`），在同一 `run_id` 下重新上传同名 artifact 可能报 `409 Conflict`（详见 9.2） |
+| **手动 `workflow_dispatch` 指定 tag**（全新运行） | GitHub Actions 网页 `Release` → `Run workflow`（选 `main` 分支作为 workflow 来源，输入框 `tag` 填如 `v2.1.0`）；或命令行 `gh workflow run release.yml --ref main -f tag=v2.1.0` | **全新的 `run_id`**（`run_attempt` 从 1 开始） | 使用 `--ref`（如 `main`）上的 workflow YAML 定义，但 `build`、`portable`、`publish` 三个 job 的 `actions/checkout` `ref` 均解析为 `inputs.tag` → **全部 checkout `v2.1.0` tag 上的代码**（读该 tag 内的 `pyproject.toml` 等文件，不受 `main` 后续升到 `2.2.0` 的影响） | 是一次**全新的完整构建**（Linux 重新跑 pytest/前端门禁/wheel 打包与黑盒验收，Windows 重新构建并黑盒验收便携 zip），生成当前时刻的新批次哈希 | **需要重建某个已存在 tag 的 Release 附件、或旧 run 因同名 artifact 撞 409 无法原地重跑时的最佳方案**——全新 `run_id` 完全不会撞旧 run 的 artifact 名；输入的 `tag` **必须是远端已存在的 tag**（否则 checkout 第一步失败）；tag 内 `pyproject` 版本必须匹配该 tag（`--tag` 校验会保证） |
 
 补充命令行示例（`gh workflow run` 是**触发远端 workflow 运行的外部写操作**，需发布者明确授权后手动执行；其余 `gh run list/watch/view` 均为只读查看）：
 
@@ -1098,27 +1126,27 @@ gh run view <run-id> --log-failed
 2. GitHub 的“Re-run failed jobs”和“Re-run all jobs”都不是创建新 run，而是**在同一个 `run_id` 下递增 `run_attempt` 重新执行部分/全部 job**。上一次 attempt 中失败 job 通过 `if: always()`（CI 的 `acceptance-report`）或 `if: failure()`（Release 的 `release-failure-logs`）**已经上传成功的同名 artifact 不会因为 job 失败而自动删除**，它仍挂在这个 `run_id` 名下。
 3. 于是原地重跑再次执行到同名 `upload-artifact@v4` 步骤时，就可能收到 `409 Conflict`（`an artifact with this name already exists on the workflow run`），使该**上传步骤**失败。
 4. **为什么这不会污染 GitHub Release 上的正式附件**：
-   - `release-assets` 这个交接 artifact 只在 `build` **全部前置步骤成功**（隐式 `success()`）后才上传，且设了 `if-no-files-found: error`；
-   - 如果本次重跑 `build` 在上传 `release-assets` 之前任何一步失败（测试、覆盖率、打包、黑盒验收），或者在上传 `release-failure-logs` 时撞了 409 导致 `build` job 以失败收场——**`publish` job 因为 `needs: build` 不会运行**（或者即使进了 `publish`，`download-artifact` 下载不到新批次的 `release-assets` 也不会 `--clobber`）；
+   - `release-assets` 与 `release-portable` 两个交接 artifact 分别在 `build` 与 `portable` **全部前置步骤成功**（隐式 `success()`）后才上传，且都设了 `if-no-files-found: error`；
+   - 如果本次重跑 `build` 或 `portable` 在上传交接 artifact 之前任何一步失败（测试、覆盖率、打包、黑盒验收），或者在上传失败日志 artifact（如 `release-failure-logs`、`portable-failure-logs`）时撞了 409 导致 job 以失败收场——**`publish` job 因为 `needs: [build, portable]` 不会运行**，线上 Release 不会被本次半成品改动；
    - 而如果 `release-assets` 同名上传本身撞了 409 失败（比如上一次 attempt 在 `release-assets` 上传成功后、紧接着的某步失败导致 job 失败——当前 YAML 里 `release-assets` 上传就是成功路径的最后第二步、后面只有失败时才跑的 `if: failure()` 步骤，正常一旦 `release-assets` 传成功 `build` 就成功了）——极端人为改动流程下，上传失败同样使 `build` 失败并阻断 `publish`。
-   - 唯一在原地重跑时**最顺畅、零 409 风险**的组合是：**`build` 上次已成功（`release-assets` 已就绪且不会重跑），只有 `publish` 失败**——此时只重跑失败的 `publish` 不涉及任何 `upload-artifact` 调用（`publish` 只 `download-artifact`），直接走到 `gh release upload --clobber` 幂等覆盖，干净利落。
+   - 唯一在原地重跑时**最顺畅、零 409 风险**的组合是：**`build` 与 `portable` 上次均已成功（两个交接 artifact 已就绪且不会重跑），只有 `publish` 失败**——此时只重跑失败的 `publish` 不涉及任何 `upload-artifact` 调用（`publish` 只 `download-artifact`），直接走到白名单清理与 `gh release upload --clobber` 幂等收敛，干净利落。
 5. 若原地重跑 `build` 真遇到同名 artifact `409 Conflict`：
    - 最省事的办法：改用 **`workflow_dispatch` 全新触发**（`gh workflow run release.yml --ref main -f tag=v<新版本>`）——全新 `run_id` 不会与任何旧 artifact 重名；
-   - 或者由有仓库写权限的负责人到旧 run 页面的 **Artifacts** 区域手动删除该 run 下残留的同名旧 artifact（如旧的 `release-failure-logs`），然后再 Re-run failed jobs。
+   - 或者由有仓库写权限的负责人到旧 run 页面的 **Artifacts** 区域手动删除该 run 下残留的同名旧 artifact（如旧的 `release-failure-logs` 或 `portable-failure-logs`），然后再 Re-run failed jobs。
 
-### 9.3 `manifest.json` 时间戳与重跑后的下载校验准则
+### 9.3 构建时间戳、跨平台独立构建与重跑后的下载校验准则
 
-- **`manifest.json` 与 zip 内 `manifest.json` 包含 `build_time_utc`**（格式 `YYYY-MM-DDTHH:MM:SSZ`），它是每次 `build_release.py` 执行到第 8 步时的 UTC 当前时间。
-  - 因此即便源码 commit（`git_sha`）完全相同、wheel 内容完全相同，**只要重跑了 `build_release.py`（不同秒执行），`manifest.json` 字节就会因 `build_time_utc` 不同而改变** → `manifest.json` 的 SHA-256 改变，内嵌/顶层清单随之改变，验收 zip 字节与哈希也改变。
-  - 所以**不要拿两次不同构建批次的文件互相比 SHA-256 判断是否“源码一致”**——判断源码与 tag 是否一致看 `manifest.json` 的 `version` 与 `git_sha`（见 8.3 节核对方法）；判断某一批文件是否完整未篡改，看**同一批次内**的 `SHA256SUMS.txt` 和 `manifest.json` 自洽校验。
+- **内部 `manifest.json` 的 `build_time_utc`**（格式 `YYYY-MM-DDTHH:MM:SSZ`）是每次 `build_release.py` 执行打包时写入的 UTC 当前时间：
+  - 即便源码 commit（`git_sha`）相同，`build_time_utc` 不同也会使 `manifest.json` 字节改变 → 内部 `manifest.json` 与内部 `SHA256SUMS.txt` 哈希改变，内部验收 zip 字节与哈希随之改变。便携 zip 同样包含构建时刻的 `runtime/Lib/site-packages` 元数据与压缩时间戳，重跑构建后 zip 字节哈希也会变化。
+  - **`build`（Linux）与 `portable`（Windows）在各自独立 runner 上分别执行了打包**：它们各自跑 `build_release.py` 的时刻不同，产物字节与 SHA-256 天然不同。所以**不要拿两个 job 之间或两次不同构建批次之间的 zip/wheel SHA-256 互比来判断“源码是否一致”**——判断源码来源看同一 tag 的 checkout commit SHA（以及内部 `release-assets` 中 `manifest.json` 的 `git_sha`）；判断公开下载文件是否完整未损坏，只看**同一次 `publish` 上传的**公共 `SHA256SUMS.txt`。
 - **给下载者/部署者的明确指引**：
-  1. 始终从同一个 GitHub Release 页面在一次操作中下载齐全同一批的 **7 个附件**（特别是 `SHA256SUMS.txt` 与 4 个包文件、`manifest.json` 要来自同一批，不要复用你上次下载缓存里的旧 `SHA256SUMS.txt`）；
-  2. 把这 7 个文件放到同一个空目录，运行 `sha256sum -c SHA256SUMS.txt`（或 PowerShell `Get-FileHash` 批量脚本），必须 **5 项全部 `OK`**（顶层 `SHA256SUMS.txt` 覆盖 `manifest.json`、zip、wheel、2 个 tgz；`acceptance-report.json` 不参与哈希但也在附件里可查看）；
-  3. 解压 `-acceptance.zip` 后进入解压目录运行 `sha256sum -c SHA256SUMS.txt` 与 `python verify.py --bundle-dir .`（详见[打包产物与黑盒验收](./packages-and-acceptance.md) 5.1、7 节）可完成内部全文件清单与黑盒二次确认；
-  4. 如果在 `publish` 正在执行 `--clobber` 覆盖上传的几十秒窗口内下载了附件，可能混到替换前和替换后的文件——表现为 `sha256sum -c` 报某些文件 mismatch。此时不用怀疑包被篡改，**等 Release run 显示全部成功后重新一次性下载 7 个附件再校验**即可（重跑 `publish` 成功后 7 个附件同属最后一批，校验会全部转绿）。
-- **幂等补传/重跑时 GitHub Release 的 notes 与标题行为回顾**（详细见[CI/CD 流水线](./ci-cd.md) 4.3 节）：
-  - 已存在同名 Release：`publish` 跳过 `gh release create`，**保留原标题、原 notes（包括你手工改过的内容）**，只执行 `gh release upload "$TAG" ./* --clobber`；
-  - Release 不存在：执行 `gh release create "$TAG" --title "Teacher Desk $TAG" --generate-notes` 创建（自动生成一次 notes），随后上传 7 个附件。create 与 upload 分开意味着若 create 成功但 upload 中途网络失败，下一次重跑 `publish` 会检测到 Release 已存在而**跳过 create、保留已生成的 notes**，直接 `--clobber` 补齐附件——天然幂等可恢复。
+  1. 始终在同一个已完成的 GitHub Release 页面下载同一批的 **3 个公开附件**（普通用户日常运行只需要便携 zip 1 个；做完整性/验收审计时再同时下载公共 `SHA256SUMS.txt` 和 `acceptance-report.json`）；
+  2. 若要完整跑清单校验，把这 3 个文件放到同一个空目录，运行 `sha256sum -c SHA256SUMS.txt`（Windows PowerShell 可用 5.4 节同款 `Get-FileHash` 脚本，见[软件包与验收](./packages-and-acceptance.md) 5.4 节），必须 **2 项全部 `OK`**（公共 `SHA256SUMS.txt` 只覆盖便携 zip 和 `acceptance-report.json`，**不会再出现 5 项或包含 `.whl`/`manifest.json` 的清单**）；
+  3. 若只需核对便携 zip（例如只下载了 zip），用 `certutil -hashfile teacher-desk-<版本>-win-x64-portable.zip SHA256` 或 `Get-FileHash` 计算 SHA-256，与公共 `SHA256SUMS.txt` 中对应行的哈希比对一致即可；
+  4. 如果在 `publish` 正在执行 `delete-asset` 与 `--clobber` 上传的窗口内下载了附件，可能混到替换前和替换后的文件或遇到附件暂缺——表现为校验 mismatch 或少文件。此时不用怀疑包被篡改，**等 Release run 显示 `build`、`portable`、`publish` 全部成功后重新一次性下载再校验**即可。
+- **幂等补传/重跑时 GitHub Release 的 notes、标题与附件清理行为回顾**（详细见[CI/CD 流水线](./ci-cd.md) 4.4 节）：
+  - 已存在同名 Release：`publish` 跳过 `gh release create`，**保留原标题、原 notes（包括你手工在网页改过的内容）**，然后执行 `delete-asset` 清理非白名单附件，再执行 `gh release upload "$TAG" ./* --clobber`；
+  - Release 不存在：执行 `gh release create "$TAG" --title "Teacher Desk $TAG" --notes-file "$NOTES_FILE"` 创建（写入面向普通用户的中文说明，**不是 `--generate-notes`**），随后清理（新建时无旧附件）并上传 3 个公开附件。create 与 upload 分开意味着若 create 成功但后续步骤中途失败，下一次重跑 `publish` 会检测到 Release 已存在而**跳过 create、保留已写入的 notes**，直接收敛附件——天然幂等可恢复。若你希望已存在的 Release 也换成仓库最新生成的中文说明，需手动执行 `gh release edit "$TAG" --notes-file <本地生成的release-notes.md>` 或在网页编辑（会覆盖当前线上说明，操作前先确认）。
 
 ---
 
@@ -1142,7 +1170,7 @@ gh run view <run-id> --log-failed
 | 12 | Release workflow 日志 `Invalid release tag format: v...` 退出码 1；或推了 `2.1.0` tag 后 Actions 里根本没有出现 Release run | ① Release `Validate tag format` 步的 bash 正则 `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` 拒绝：tag 带 `+build`、缺 `v`、少 patch 段（`v2.1`）、后缀含非法字符或空格；② 推的 tag 是 `2.1.0`（不以 `v` 开头）——触发器 `push.tags: ['v*']` 在 workflow 启动前就把它过滤掉了，连 job 都不会创建 | 正式与预发布 tag 统一用 `v` + SemVer（如 `v2.1.0` 或 `v2.1.0-rc.1`），**构建号用 `manifest.json` 的 `build_time_utc`/`git_sha` 区分，不用 `+build`**。若已把不符合规则的 tag 推到远端但未发 Release（或 Release 失败）：不要删了重推同名 tag 了事——先在本地确认该 tag 是否已有 Release/被引用；未公开且无引用时由负责人决定删远端错误 tag 并推正确的新 tag（这是高风险远端 git 写操作，必须明确授权后手动做）；稳妥做法始终是推一个合规的新版本 tag |
 | 13 | 开发者误执行了 `npm version 2.1.0`（或 `npm version patch`）后，发现 `git log -1` 多了一个 `2.1.0` commit、`git tag` 多了一个 `v2.1.0` tag，且其它 7 个版本文件还没改 | `npm version` 默认生命周期自动执行 `git add` + `git commit` + `git tag v...`，且只更新当前目录的 `package.json`（可能连同根 lock 部分字段），破坏了不自动 git 写原则和全仓版本一致性 | **千万别 push！立即按下面顺序检查并本地撤回（仅在该 commit/tag 尚未推送到远端时安全操作）**：<br>1. `git show --stat HEAD` 只读检查这个自动 commit 包含哪些文件——若它裹挟了别人已暂存的无关文件，先找负责人确认怎么拆分；若只是 `package.json`（和 lock 的 version 字段）：<br>2. `git tag -d v2.1.0` 删除本地误打的 tag（不碰 commit）；<br>3. `git reset --soft HEAD~1`（保留版本号改动在暂存区）或 `git reset --mixed HEAD~1`（改动退回工作区未暂存，方便接下来手工统一编辑）撤回这个本地 commit——**不要用 `git reset --hard`**（会丢掉刚改的版本号改动以及工作区其它未提交内容的风险）；<br>4. 按 Step 8 手工补齐全部 8 个版本文件与 lock 及 `CHANGELOG.md` 新版本段（测试与 CI 的版本断言已动态跟随 `pyproject.toml`，无需手改），跑通 `npm run check:versions` 后再交负责人统一提交。<br>如果已经 push 到远端共享分支：**不要 reset / force push**，直接新提交修正其余版本字段并说明情况 |
 | 14 | 打包后 wheel 的 `METADATA` 版本、`manifest.json["version"]`、`/openapi.json` 的 `info.version` 或 `teacher-desk --version` 仍是旧版本；或 wheel 里前端 `index.html` 是旧的 | ① 运行中的 uvicorn/Python 进程还在内存里持有旧 `__version__`——`run.py --reload` 只监视 `.py` 文件，只改 `pyproject.toml` 不会触发重载（`app/__init__.py` 是 `.py` 会触发重载，但生产非 reload 模式必须手动重启）；② setuptools 旧的 `build/` 或 `*.egg-info` 目录缓存残留——`build_release.py` 构建前会清空 `build/` 防止陈旧静态文件混入新 wheel，并在 `finally` 中清理 `build/` 与本次新建的 `*.egg-info`（构建前已存在的 `teacher_desk.egg-info` 等目录保留不动，若其元数据异常可手动删除后重建）；③ 你测试时 import 的是 editable 源码目录或旧 venv，而不是新装的 wheel；④ 浏览器/pip 用了缓存 | 1. 确认 `app/__init__.py` 与 `pyproject.toml` 版本已改一致并重启后端进程（生产停旧进程后启动新进程，`--version` 用目标 venv 里的 `teacher-desk` 命令测）。<br>2. 重打 wheel 前在仓库根清理残留的 `build/` 目录和 `*.egg-info` 目录（确认无 python 进程正在运行/占用，只删构建缓存目录），再重新运行 `python tools/build_release.py`——脚本每次都在全新临时 `wheel-out` 目录输出 wheel 并重新 `vite build`，重跑即生成全新产物。<br>3. 验证安装环境隔离：新建干净 venv 执行 `pip install --no-cache-dir <新wheel绝对路径>`（`--no-cache-dir` 排除 pip 本地缓存疑虑），在仓库目录**之外**的目录运行 `python -c "import app; print(app.__file__, app.__version__)"` 确认路径在新 venv 且版本正确（黑盒 `verify_package.py` 每次新 venv + 检查 `import` 必须在 `venv_dir` 内，已自动防这类串包） |
-| 15 | 重跑了 Release workflow 但 GitHub Release 上的说明（notes）完全没变；或 tag 是 `v2.1.0-rc.1` 预发布但 GitHub 上显示为正式 Release（未标 Pre-release）；或手工补传附件报 `already_exists` | ① `publish` 脚本用 `if gh release view "$TAG"` 分支判断——Release 已存在时**跳过 `gh release create --generate-notes`**，所以 `--generate-notes` 永远不会在重跑时再跑一次（设计用来保护人工编辑过的 notes）；② `gh release create` 未传 `--prerelease` 标志；③ 手工执行 `gh release upload` 时漏了 `--clobber`（workflow 里带了，手抄时容易漏） | • notes 需更新时：若只是想让 GitHub 重新生成，可在确认会覆盖当前描述的前提下由负责人执行 `gh release edit <tag> --generate-notes`（或先 `gh release view <tag> --json body` 备份原 notes 再操作），也可直接在网页手工编辑补充；<br>• 预发布标记：`gh release edit <tag> --prerelease`（或网页勾选 Set as a pre-release）；若预发布误被标为 Latest 抢占了正式版入口，给最新正式版用 `gh release edit <正式tag> --latest` 校正；<br>• 手动补传附件使用 `gh release upload <tag> <具体文件> --clobber`，与工作流一致（传前确认文件同属一个构建批次） |
+| 15 | 重跑了 Release workflow 但 GitHub Release 上的说明（notes）完全没变；或 tag 是 `v2.1.0-rc.1` 预发布但 GitHub 上显示为正式 Release（未标 Pre-release）；或手工补传附件报 `already_exists` / 手工上传的额外附件被自动删掉 | ① `publish` 脚本用 `if gh release view "$TAG"` 分支判断——Release 已存在时**跳过 `gh release create --notes-file`**，保留已有 notes（设计用来保护人工编辑过的说明）；② `gh release create` 未传 `--prerelease` 标志；③ `publish` 每次都会用 `delete-asset` 清理不在公开白名单（便携 zip、公共 `SHA256SUMS.txt`、`acceptance-report.json`）中的附件，随后 `gh release upload "$TAG" ./* --clobber`（若手工传同名但内容不同的文件也会被 `--clobber` 覆盖） | • notes 需更新时：若想用仓库生成的中文说明覆盖线上说明，可在确认会覆盖当前描述的前提下由负责人先备份再执行 `gh release edit <tag> --notes-file <文件>`（或先 `gh release view <tag> --json body` 备份原 notes），也可直接在网页手工编辑补充；<br>• 预发布标记：`gh release edit <tag> --prerelease`（或网页勾选 Set as a pre-release）；若预发布误被标为 Latest 抢占了正式版入口，给最新正式版用 `gh release edit <正式tag> --latest` 校正；<br>• 手动补传附件使用 `gh release upload <tag> <具体文件> --clobber`，与工作流一致（传前确认文件同属一个构建批次） |
 | 16 | 本地工作区有未提交改动时跑了 `build_release.py`，发现 `manifest.json` 的 `git_sha` 指向了 bump 之前的旧 commit，或担心发布包内容与 tag 不一致 | `git_head_sha()` 只是只读执行 `git rev-parse HEAD` 取当前 HEAD commit 哈希——它**不知道工作区是否 dirty**（`git status` 是否干净），也不会拒绝在未提交改动上打包。本地未 commit 时包内容 = 旧 HEAD + 未提交修改，而 `git_sha` 只记录旧 HEAD | 本地打包用于验证打包/验收流程没有问题，但**正式对外交付不要直接上传本地 dirty 工作区打出来的 zip/wheel**：正确流程是按第 8 节先由负责人提交并合入 `main`、在远端打 `v<版本>` tag（push tag 触发 `Release` CI 或 dispatch `tag`），CI 在干净 tag checkout 中构建，`git_sha` 就是 tag 对应的 commit SHA。验收下载产物时用 `git rev-parse "v<版本>^{commit}"`（带 `^{commit}` 解引用 annotated tag 到 commit SHA）与 `manifest.json["git_sha"]` 精确比对确认一致 |
 | 17 | `npm run check:versions` 通过了，但 CI `package` job 或 Release 验收在第 1 步 `resolve_source` 失败，或本地 `pytest tests` 报版本/tag/wheel 断言失败 | ① 本地 `release-dist/` 或候选目录残留了多个版本的 `teacher-desk-*-acceptance.zip`，导致无参自动定位报 `Multiple acceptance zips found`（干净 CI runner 每次重新构建不会这样）；② 只改了部分版本文件或 `pyproject.toml` 版本字符串本身含非标准格式，使动态测试的期望值与某个产物不一致；③ 误把 `test_packaging_tools.py` 或 `VALID_CHANGELOG` 的自包含 `"2.0.0"` 夹具也全局替换坏了 | ① 本地清空重建（重新运行 `python tools/build_release.py` 会自动清空 `release-dist/`）或显式传 `--zip <目标 zip>`；② 检查 2.4 节列出的自包含夹具是否被误改并恢复，重跑单进程 `pytest tests` 看具体断言 diff；③ 确认所有 8 个版本真值文件均等于预期版本后重跑 `sync_or_check_version.py --check --tag v<版本>` |
-| 18 | 原地重跑失败的 Release/CI job 时最后上传 artifact 步骤报 `409 Conflict`（`an artifact with this name already exists on the workflow run`）；或 `publish` 上传 Release 附件报 `403 Resource not accessible by integration` / immutable release 422/403 | ① 原地 Re-run 复用同一个 `run_id`（只加 `run_attempt`），上一次 attempt 已由 `always()`/`failure()` 成功上传的同名 artifact 仍在且 `overwrite` 默认 `false` → 同名上传冲突；② `publish` token 没有 `contents: write`（权限被仓库/企业策略限制或 YAML 权限块被改）、tag ref 受 ruleset 限制，或仓库启用了不可变 Release 禁止 `--clobber` 覆盖已有附件 | • 409 冲突：`build` 已成功仅 `publish` 失败时直接 Re-run failed jobs 不会碰 `upload-artifact` 最顺畅；若 `build` 重跑撞 409，改用 `workflow_dispatch`（`gh workflow run release.yml --ref main -f tag=v<已存在tag>`）开启全新 `run_id` 避开冲突，或由管理员在旧 run Artifacts 页删掉同名旧 artifact 再重跑（详见第 9.2 节与 [CI/CD 流水线](./ci-cd.md) 8.7 节）。<br>• 403：核对 `publish` job `permissions: { contents: write }` 与仓库/组织 Settings → Actions → Workflow permissions 策略；<br>• immutable releases 拒绝覆盖：**不要强删重传已发布附件**，改按不可变原则发布新的 PATCH 版本 tag |
+| 18 | 原地重跑失败的 Release/CI job 时最后上传 artifact 步骤报 `409 Conflict`（`an artifact with this name already exists on the workflow run`）；或 `publish` 上传 Release 附件报 `403 Resource not accessible by integration` / immutable release 422/403 | ① 原地 Re-run 复用同一个 `run_id`（只加 `run_attempt`），上一次 attempt 已由 `always()`/`failure()` 成功上传的同名 artifact 仍在且 `overwrite` 默认 `false` → 同名上传冲突；② `publish` token 没有 `contents: write`（权限被仓库/企业策略限制或 YAML 权限块被改）、tag ref 受 ruleset 限制，或仓库启用了不可变 Release 禁止 `--clobber` 覆盖与 `delete-asset` 删除已有附件 | • 409 冲突：`build` 与 `portable` 均已成功、仅 `publish` 失败时直接 Re-run failed jobs 不会碰 `upload-artifact` 最顺畅；若 `build` 重跑撞 409，改用 `workflow_dispatch`（`gh workflow run release.yml --ref main -f tag=v<已存在tag>`）开启全新 `run_id` 避开冲突，或由管理员在旧 run Artifacts 页删掉同名旧 artifact 再重跑（详见第 9.2 节与 [CI/CD 流水线](./ci-cd.md) 8.7 节）。<br>• 403：核对 `publish` job `permissions: { contents: write }` 与仓库/组织 Settings → Actions → Workflow permissions 策略；<br>• immutable releases 拒绝覆盖或删除附件（`--clobber` 与 `delete-asset` 均会被拒）：**不要强删重传已发布附件**，改按不可变原则发布新的 PATCH 版本 tag |
